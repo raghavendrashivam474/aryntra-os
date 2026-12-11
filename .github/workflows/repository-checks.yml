@@ -1,0 +1,94 @@
+name: Repository Integrity Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-repository-integrity:
+    name: Verify Repository Integrity & Governance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Verify Required Directory Structure
+        run: |
+          echo "Verifying top-level directory structure..."
+          REQUIRED_DIRS=(
+            ".github"
+            "boot"
+            "capabilities"
+            "docs"
+            "environments"
+            "interfaces"
+            "kernel"
+            "runtime"
+            "scripts"
+            "shell"
+            "tests"
+            "tools"
+          )
+          for dir in "${REQUIRED_DIRS[@]}"; do
+            if [ ! -d "$dir" ]; then
+              echo "::error::Required directory missing: $dir"
+              exit 1
+            fi
+            echo "✓ Directory present: $dir"
+          done
+
+      - name: Verify Essential Governance & Architecture Files
+        run: |
+          echo "Verifying required documentation and governance files..."
+          REQUIRED_FILES=(
+            "README.md"
+            "CONTRIBUTING.md"
+            ".gitignore"
+            ".github/PULL_REQUEST_TEMPLATE.md"
+            "docs/architecture/OVERVIEW.md"
+            "docs/decisions/ADR_TEMPLATE.md"
+            "docs/governance/DEVELOPMENT_WORKFLOW.md"
+            "docs/governance/ENGINEERING_RULES.md"
+            "docs/governance/SPRINT_LIFECYCLE.md"
+          )
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Required file missing: $file"
+              exit 1
+            fi
+            echo "✓ File present: $file"
+          done
+
+      - name: Verify Baseline .gitkeep Preservation
+        run: |
+          echo "Verifying baseline .gitkeep files..."
+          GITKEEP_DIRS=(
+            "boot"
+            "capabilities"
+            "docs"
+            "environments"
+            "interfaces"
+            "kernel"
+            "runtime"
+            "scripts"
+            "shell"
+            "tests"
+            "tools"
+            ".github"
+          )
+          for dir in "${GITKEEP_DIRS[@]}"; do
+            if [ ! -f "$dir/.gitkeep" ]; then
+              echo "::error::Baseline .gitkeep missing in: $dir"
+              exit 1
+            fi
+            echo "✓ .gitkeep preserved in: $dir"
+          done

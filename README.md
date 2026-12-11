@@ -1,4 +1,4 @@
-﻿# Aryntra OS
+# Aryntra OS
 
 An experimental, capability-oriented operating system exploring modular system services, composable environments, and implementation-independent execution.
 
@@ -50,6 +50,15 @@ The repository and initial engineering workspace are being established. Kernel i
 | `docs/` | Architecture and engineering documentation |
 | `scripts/` | Build and automation scripts |
 | `.github/` | GitHub workflows and templates |
+
+## Documentation & Governance
+
+- [Contributing Guide](CONTRIBUTING.md)
+- [Architecture Overview](docs/architecture/OVERVIEW.md)
+- [Architecture Decision Record (ADR) Template](docs/decisions/ADR_TEMPLATE.md)
+- [Development Workflow](docs/governance/DEVELOPMENT_WORKFLOW.md)
+- [Engineering Rules](docs/governance/ENGINEERING_RULES.md)
+- [Sprint Lifecycle](docs/governance/SPRINT_LIFECYCLE.md)
 
 ## Project Status
 
