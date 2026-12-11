@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Architecture Overview & Open Questions
+    url: https://github.com/raghavendrashivam474/aryntra-os/blob/main/docs/architecture/OVERVIEW.md
+    about: Review locked, proposed, and deferred architectural decisions before submitting a proposal.
+  - name: Contributing & Architectural Change Procedure
+    url: https://github.com/raghavendrashivam474/aryntra-os/blob/main/CONTRIBUTING.md
+    about: Read how sprints, branches, pull requests, and ADRs are governed in Aryntra OS.

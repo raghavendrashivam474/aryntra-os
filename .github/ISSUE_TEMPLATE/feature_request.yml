@@ -1,0 +1,78 @@
+name: Feature Request / Architectural Proposal
+description: Propose an engineering improvement, capability experiment, or architectural change for maintainer review.
+title: "[Proposal]: "
+labels: ["proposal", "needs-review"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Governance Notice:** Submitting a feature request or proposal does **not** automatically authorize implementation. All proposals and architectural changes require maintainer review and approval before implementation work may begin.
+
+  - type: textarea
+    id: problem-addressed
+    attributes:
+      label: Problem Being Addressed
+      description: What friction, limitation, or engineering question does this proposal address?
+      placeholder: Describe the observed problem or missing capability.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-improvement
+    attributes:
+      label: Proposed Improvement
+      description: Describe the proposed design, model, or improvement in detail.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-outcome
+    attributes:
+      label: Expected Outcome
+      description: How will we verify that this improvement solved the problem?
+    validations:
+      required: true
+
+  - type: textarea
+    id: architectural-impact
+    attributes:
+      label: Architectural Impact
+      description: Does this affect locked architectural decisions, capability contracts, or module boundaries? Does it require an ADR?
+      placeholder: Specify whether an ADR is required and how existing architecture is affected.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: related-components
+    attributes:
+      label: Related Components
+      description: Select all repository areas affected by this proposal.
+      options:
+        - label: boot/
+        - label: kernel/
+        - label: runtime/
+        - label: interfaces/
+        - label: capabilities/
+        - label: environments/
+        - label: shell/
+        - label: tools/
+        - label: tests/
+        - label: docs/
+        - label: scripts/
+        - label: .github/
+
+  - type: textarea
+    id: risks-and-dependencies
+    attributes:
+      label: Potential Risks and Dependencies
+      description: List technical dependencies, security implications, maintenance trade-offs, or milestone prerequisites.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: governance-acknowledgment
+    attributes:
+      label: Governance Acknowledgment
+      options:
+        - label: I understand that this request requires maintainer review and approval before implementation.
+          required: true

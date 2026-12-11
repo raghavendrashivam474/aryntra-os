@@ -1,0 +1,88 @@
+name: Bug Report
+description: Report a defect in Aryntra OS code, build scripts, tooling, or documentation.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in Aryntra OS. Please provide complete, reproducible information so the defect can be investigated systematically.
+
+  - type: textarea
+    id: problem-description
+    attributes:
+      label: Problem Description
+      description: Provide a clear and concise description of the defect.
+      placeholder: Describe what is broken or behaving unexpectedly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Reproduction Steps
+      description: Exact steps, commands, or configuration required to reproduce the issue from a clean checkout.
+      placeholder: |
+        1. Checkout branch / commit '...'
+        2. Run command '...'
+        3. Observe failure '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected Behavior
+      description: What should have happened according to documented specifications or contracts?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: Actual Behavior
+      description: What actually happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: affected-component
+    attributes:
+      label: Affected Component
+      description: Which repository directory or subsystem is primarily affected?
+      options:
+        - boot/
+        - kernel/
+        - runtime/
+        - interfaces/
+        - capabilities/
+        - environments/
+        - shell/
+        - tools/
+        - tests/
+        - docs/
+        - scripts/
+        - .github/ (CI / Governance)
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment-details
+    attributes:
+      label: Environment Details
+      description: Specify host OS, shell, toolchain versions, QEMU version, and commit SHA.
+      placeholder: |
+        - Host OS: Windows 11 / PowerShell 5.1
+        - Commit SHA:
+        - Toolchain / QEMU version (if applicable):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs-or-screenshots
+    attributes:
+      label: Logs or Screenshots
+      description: Paste relevant terminal output, CI logs, or screenshots here.
+      render: shell
+    validations:
+      required: false
