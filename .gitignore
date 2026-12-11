@@ -1,0 +1,45 @@
+﻿# Build outputs
+/build/
+/dist/
+/target/
+
+# Generated binaries and debug artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.elf
+*.iso
+*.img
+*.map
+*.pdb
+*.ilk
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Rust
+**/target/
+
+# IDEs
+.idea/
+.vscode/
+
+# Windows
+Thumbs.db
+Desktop.ini
