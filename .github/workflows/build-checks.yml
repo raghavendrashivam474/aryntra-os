@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify-build-infrastructure:
-    name: Verify Freestanding x86-64 Build Pipeline
+    name: Verify Freestanding x86-64 Build & Boot Pipeline
     runs-on: ubuntu-latest
 
     steps:
@@ -27,10 +27,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install LLVM, Clang, LLD, and NASM
+      - name: Install LLVM, Clang, LLD, NASM, and QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm nasm
+          sudo apt-get install -y clang lld llvm nasm qemu-system-x86
 
       - name: Configure Rust Freestanding Target
         run: |
@@ -44,17 +44,22 @@ jobs:
           nasm -v
           rustc --version
           python3 --version
+          qemu-system-x86_64 --version | head -n 2
           rustup target list --installed
 
-      - name: Build All Freestanding Prototype Targets
+      - name: Build All Freestanding and Kernel Targets
         run: |
           python3 tools/build.py --target all --verbose
 
-      - name: Verify Freestanding ELF64 Artifact
+      - name: Verify Freestanding Artifacts Integrity
         run: |
           python3 tools/build.py --target verify --verbose
 
-      - name: Validate Negative Test (AC-14: Corrupted Artifact Detection)
+      - name: Run Automated Headless Boot Verification (MS-02.1)
+        run: |
+          python3 tools/build.py --target boot-verify
+
+      - name: Validate Negative Test (M-01 AC-14: Corrupted Artifact Detection)
         run: |
           echo "Simulating corrupted artifact header..."
           printf "\x00\x00\x00\x00" | dd of=build/aryntra_prototype.elf conv=notrunc bs=1 count=4 2>/dev/null
@@ -62,5 +67,5 @@ jobs:
             echo "::error::Verification engine failed to reject corrupted ELF magic bytes!"
             exit 1
           else
-            echo "✓ Verification engine correctly rejected corrupted artifact."
+            echo "✓ Verification engine correctly rejected corrupted prototype artifact."
           fi
