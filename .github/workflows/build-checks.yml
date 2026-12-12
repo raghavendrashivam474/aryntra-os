@@ -1,0 +1,66 @@
+name: Toolchain & Build Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-build-infrastructure:
+    name: Verify Freestanding x86-64 Build Pipeline
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Install LLVM, Clang, LLD, and NASM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm nasm
+
+      - name: Configure Rust Freestanding Target
+        run: |
+          rustup target add x86_64-unknown-none
+
+      - name: Log Toolchain Versions
+        run: |
+          echo "=== Host Toolchain Diagnostic ==="
+          clang++ --version | head -n 2
+          ld.lld --version | head -n 2
+          nasm -v
+          rustc --version
+          python3 --version
+          rustup target list --installed
+
+      - name: Build All Freestanding Prototype Targets
+        run: |
+          python3 tools/build.py --target all --verbose
+
+      - name: Verify Freestanding ELF64 Artifact
+        run: |
+          python3 tools/build.py --target verify --verbose
+
+      - name: Validate Negative Test (AC-14: Corrupted Artifact Detection)
+        run: |
+          echo "Simulating corrupted artifact header..."
+          printf "\x00\x00\x00\x00" | dd of=build/aryntra_prototype.elf conv=notrunc bs=1 count=4 2>/dev/null
+          if python3 tools/build.py --target verify; then
+            echo "::error::Verification engine failed to reject corrupted ELF magic bytes!"
+            exit 1
+          else
+            echo "✓ Verification engine correctly rejected corrupted artifact."
+          fi

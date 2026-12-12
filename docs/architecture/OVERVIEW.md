@@ -33,7 +33,7 @@ Rather than cloning an existing operating system feature by feature, Aryntra OS 
 | Hybrid technology direction (C++, Rust, Assembly, Python) | `LOCKED` | Approved baseline technology stack |
 | Capability-oriented conceptual model & composable environments | `LOCKED` | Approved architectural direction |
 | x86-64 initial target and QEMU-first validation | `LOCKED` | Approved initial platform direction |
-| Toolchain & build system configuration | `DEFERRED` | Scheduled for `M-01` and subsequent milestones |
+| Toolchain & build system configuration | `IMPLEMENTED` | Established in `M-01` (LLVM, Rust no_std, NASM, Python engine) |
 | Bootloader, kernel entry, memory management & runtime | `DEFERRED` | Not yet implemented; directories are currently placeholders |
 
 ## 4. Capability-Oriented Architecture (`LOCKED` Direction / `DEFERRED` Implementation)
