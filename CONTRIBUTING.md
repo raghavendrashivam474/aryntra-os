@@ -118,9 +118,7 @@ A sprint is complete only when:
 
 For complete details, see:
 
-* [Development Workflow](https://www.google.com/search?q=docs/DEVELOPMENT_WORKFLOW.md)
-* [Engineering Rules](https://www.google.com/search?q=docs/ENGINEERING_RULES.md)
-* [Sprint Lifecycle](https://www.google.com/search?q=docs/SPRINT_LIFECYCLE.md)
-* [Architecture Overview](https://www.google.com/search?q=docs/ARCHITECTURE_OVERVIEW.md)
-
-```
+* [Development Workflow](docs/governance/DEVELOPMENT_WORKFLOW.md)
+* [Engineering Rules](docs/governance/ENGINEERING_RULES.md)
+* [Sprint Lifecycle](docs/governance/SPRINT_LIFECYCLE.md)
+* [Architecture Overview](docs/architecture/OVERVIEW.md)

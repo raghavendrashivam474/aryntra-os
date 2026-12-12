@@ -63,3 +63,24 @@ The repository and initial engineering workspace are being established. Kernel i
 ## Project Status
 
 Aryntra OS is an experimental research and engineering project. Its architecture and implementation will evolve through documented, verifiable development milestones.
+
+## Building Aryntra OS
+
+Aryntra OS uses a cross-platform Python build engine orchestrating LLVM (`clang++`, `ld.lld`), Rust (`x86_64-unknown-none`), and NASM:
+
+```powershell
+# Build all freestanding targets and link prototype artifact
+python tools/build.py --target all
+
+# Build individual targets
+python tools/build.py --target asm
+python tools/build.py --target cpp
+python tools/build.py --target rust
+python tools/build.py --target link
+
+# Verify artifact integrity
+python tools/build.py --target verify
+
+# Clean build artifacts
+python tools/build.py --target clean
+```
