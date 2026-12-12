@@ -1,86 +1,48 @@
 # Aryntra OS
 
-An experimental, capability-oriented operating system exploring modular system services, composable environments, and implementation-independent execution.
+Aryntra OS is an experimental, capability-oriented operating-system project targeting the x86-64 architecture.
 
-## Vision
+## Current Milestone & Status
 
-Aryntra OS explores what an operating system should provide to humans through a modular, adaptable and capability-oriented architecture.
+* **Current Milestone:** M-02 — Boot & Early Kernel Foundation
+* **Current Microsprint:** MS-02.1 — Boot-to-Kernel Execution (`IMPLEMENTED`)
+* **Baseline Milestones:**
+  * M-00 — Repository Structure & Engineering Governance (`v-M-00`)
+  * M-01 — Freestanding Toolchain & Build Infrastructure (`v-M-01`)
 
-Rather than simply reproducing existing operating systems, the project investigates their underlying abstractions, identifies limitations and experiments with alternative approaches.
+## Architecture Highlights
 
-## Architectural Direction
+* **Hybrid Systems Stack:** C++ kernel core, Rust `no_std` systems runtime, NASM x86-64 assembly, and Python orchestration.
+* **Boot Protocol:** Higher-half x86-64 execution via Limine (**ADR-0002**).
+* **Isolation Boundary:** Bootloader protocol details isolated in `boot/handoff.cpp`; kernel consumes abstract `aryntra::boot::BootInfo`.
+* **Early Diagnostics:** Polled 16550 UART serial output on `COM1` (`0x3F8`).
 
-The current architectural direction includes:
+## Build & Execution Commands
 
-- A C++ kernel.
-- A Rust-led systems and capability runtime.
-- Assembly for boot and architecture-specific operations.
-- Language-independent capability contracts.
-- Composable environments built from capabilities.
-- QEMU-first development and validation.
-- x86-64 as the initial architecture target.
+```bash
+# Clean, compile all targets, generate disk image, and run automated verification
+python tools/build.py --target all --verbose
 
-These are architectural directions under development, not claims of completed functionality.
+# Run automated headless boot verification in QEMU
+python tools/build.py --target boot-verify
 
-## Engineering Philosophy
+# Launch interactive QEMU session
+python tools/build.py --target run
 
-Observe friction → understand the problem → design the model → experiment → verify → evolve.
-
-The project prioritizes deliberate engineering decisions, documented architecture and reproducible milestones.
-
-## Development Status
-
-**Stage:** Engineering Foundation (M-00)
-
-The repository and initial engineering workspace are being established. Kernel implementation and boot infrastructure have not yet been completed.
-
-## Repository Structure
-
-| Directory | Responsibility |
-|---|---|
-| `boot/` | Boot infrastructure |
-| `kernel/` | Kernel implementation |
-| `runtime/` | Capability runtime |
-| `interfaces/` | Shared system contracts |
-| `capabilities/` | Capability implementations |
-| `environments/` | Composable environment definitions |
-| `shell/` | Terminal and graphical interfaces |
-| `tools/` | Engineering tools |
-| `tests/` | Testing infrastructure |
-| `docs/` | Architecture and engineering documentation |
-| `scripts/` | Build and automation scripts |
-| `.github/` | GitHub workflows and templates |
-
-## Documentation & Governance
-
-- [Contributing Guide](CONTRIBUTING.md)
-- [Architecture Overview](docs/architecture/OVERVIEW.md)
-- [Architecture Decision Record (ADR) Template](docs/decisions/ADR_TEMPLATE.md)
-- [Development Workflow](docs/governance/DEVELOPMENT_WORKFLOW.md)
-- [Engineering Rules](docs/governance/ENGINEERING_RULES.md)
-- [Sprint Lifecycle](docs/governance/SPRINT_LIFECYCLE.md)
-
-## Project Status
-
-Aryntra OS is an experimental research and engineering project. Its architecture and implementation will evolve through documented, verifiable development milestones.
-
-## Building Aryntra OS
-
-Aryntra OS uses a cross-platform Python build engine orchestrating LLVM (`clang++`, `ld.lld`), Rust (`x86_64-unknown-none`), and NASM:
-
-```powershell
-# Build all freestanding targets and link prototype artifact
-python tools/build.py --target all
-
-# Build individual targets
-python tools/build.py --target asm
-python tools/build.py --target cpp
-python tools/build.py --target rust
-python tools/build.py --target link
-
-# Verify artifact integrity
-python tools/build.py --target verify
+# Launch interactive QEMU session in debug mode (GDB stub on tcp::1234)
+python tools/build.py --target debug
 
 # Clean build artifacts
 python tools/build.py --target clean
+
+```
+
+## Governance & Architecture Records
+
+* **Core Architecture:** `docs/architecture/OVERVIEW.md`
+* **Engineering Rules:** `docs/governance/ENGINEERING_RULES.md`
+* **Toolchain Strategy:** `docs/decisions/ADR-0001-TOOLCHAIN-AND-BUILD-STRATEGY.md`
+* **Boot Protocol:** `docs/decisions/ADR-0002-BOOTLOADER-AND-BOOT-PROTOCOL.md`
+* **Microsprint Completion:** `docs/sprints/MS02.1/sprint_completion_report.md`
+
 ```
