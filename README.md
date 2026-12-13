@@ -1,48 +1,68 @@
-# Aryntra OS
+﻿# Aryntra OS
 
-Aryntra OS is an experimental, capability-oriented operating-system project targeting the x86-64 architecture.
+Aryntra OS is an experimental, capability-oriented operating system kernel targeting x86-64 hardware, implementing a modular microkernel design with strict hardware and bootloader abstraction.
 
-## Current Milestone & Status
+## Current Milestone
 
-* **Current Milestone:** M-02 — Boot & Early Kernel Foundation
-* **Current Microsprint:** MS-02.1 — Boot-to-Kernel Execution (`IMPLEMENTED`)
-* **Baseline Milestones:**
-  * M-00 — Repository Structure & Engineering Governance (`v-M-00`)
-  * M-01 — Freestanding Toolchain & Build Infrastructure (`v-M-01`)
+* **Milestone:** MS-02.2 — UEFI Boot Validation: BIOS and UEFI Parity
+* **Boot Protocol:** Limine v8.7.0 (64-bit Higher-Half Direct Map Protocol)
+* **Firmware Support:** Dual Boot Parity — Legacy BIOS (SeaBIOS) and UEFI (OVMF/EDK2) reaching the same kernel ELF entry and handoff contract.
 
-## Architecture Highlights
+## Architecture & Boot Pipeline
 
-* **Hybrid Systems Stack:** C++ kernel core, Rust `no_std` systems runtime, NASM x86-64 assembly, and Python orchestration.
-* **Boot Protocol:** Higher-half x86-64 execution via Limine (**ADR-0002**).
-* **Isolation Boundary:** Bootloader protocol details isolated in `boot/handoff.cpp`; kernel consumes abstract `aryntra::boot::BootInfo`.
-* **Early Diagnostics:** Polled 16550 UART serial output on `COM1` (`0x3F8`).
+```text
+           [ Firmware Layer ]
+     +-------------+-------------+
+     | Legacy BIOS |    UEFI     |
+     |  (SeaBIOS)  |   (OVMF)    |
+     +------+------+------+------+
+            |             |
+            v             v
+   [ Limine Bootloader v8.7.0 ]
+(bios-install MBR / EFI/BOOT/BOOTX64.EFI)
+            |
+            v
+[ 64-bit Limine HHDM Kernel Protocol ]
+            |
+            v
+[ Aryntra Kernel: build/aryntra_kernel.elf ]
+boot/entry.asm -> boot/handoff.cpp -> kernel/main.cpp
+            |
+            v
+   [ Internal BootInfo Contract ]
+COM1 Diagnostics · Memory Map · Safe Halt
 
-## Build & Execution Commands
+```
+
+## Quick Start & Verification
+
+Ensure LLVM (`clang++`, `ld.lld`), NASM, Rust (nightly/stable with `x86_64-unknown-none`), QEMU x86-64, and OVMF are installed.
 
 ```bash
-# Clean, compile all targets, generate disk image, and run automated verification
-python tools/build.py --target all --verbose
+# Full build and dual-firmware verification (M-01 + Kernel + BIOS + UEFI)
+python tools/build.py --target all
 
-# Run automated headless boot verification in QEMU
+# Independent BIOS boot verification (SeaBIOS -> Limine -> Aryntra)
 python tools/build.py --target boot-verify
 
-# Launch interactive QEMU session
+# Independent UEFI boot verification (OVMF -> Limine -> Aryntra)
+python tools/build.py --target uefi-verify
+
+# Run interactive QEMU session under BIOS
 python tools/build.py --target run
 
-# Launch interactive QEMU session in debug mode (GDB stub on tcp::1234)
-python tools/build.py --target debug
+# Run interactive QEMU session under UEFI
+python tools/build.py --target run-uefi
 
 # Clean build artifacts
 python tools/build.py --target clean
 
 ```
 
-## Governance & Architecture Records
+## Architecture Documentation & Decisions
 
-* **Core Architecture:** `docs/architecture/OVERVIEW.md`
-* **Engineering Rules:** `docs/governance/ENGINEERING_RULES.md`
+* **Governance & Principles:** `docs/governance/ENGINEERING_RULES.md`
 * **Toolchain Strategy:** `docs/decisions/ADR-0001-TOOLCHAIN-AND-BUILD-STRATEGY.md`
 * **Boot Protocol:** `docs/decisions/ADR-0002-BOOTLOADER-AND-BOOT-PROTOCOL.md`
-* **Microsprint Completion:** `docs/sprints/MS02.1/sprint_completion_report.md`
-
-```
+* **Milestone MS-02.1 Report:** `docs/sprints/MS02.1/sprint_completion_report.md`
+* **Milestone MS-02.2 Report:** `docs/sprints/MS02.2/sprint_completion_report.md`

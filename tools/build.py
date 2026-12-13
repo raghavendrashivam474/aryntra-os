@@ -661,6 +661,183 @@ def run_boot_verification(tc: Toolchain, timeout_seconds=5):
     print("[+] All boot verification markers DETECTED and VALIDATED successfully.")
 
 
+# ---------------------------------------------------------------------------
+# MS-02.2: UEFI (OVMF) firmware discovery and boot verification
+# ---------------------------------------------------------------------------
+def find_ovmf_firmware(tc: Toolchain):
+    """Locate OVMF/EDK2 x86_64 UEFI firmware (code + vars template) on this host.
+
+    Returns (code_fd, vars_fd) or exits with a clear diagnostic. The firmware
+    files are only ever read: the caller copies the variable-store template
+    into build/ before attaching it to QEMU, so the installed template is
+    never modified. This function never silently falls back to the BIOS path.
+    """
+    env_code = os.environ.get("ARYNTRA_OVMF_CODE")
+    env_vars = os.environ.get("ARYNTRA_OVMF_VARS")
+    if env_code or env_vars:
+        if not (env_code and env_vars):
+            print("[-] ERROR: ARYNTRA_OVMF_CODE and ARYNTRA_OVMF_VARS must be set together.", file=sys.stderr)
+            sys.exit(2)
+        code_fd, vars_fd = Path(env_code), Path(env_vars)
+        if code_fd.is_file() and vars_fd.is_file():
+            print(f"[*] OVMF firmware code (environment override): {code_fd}")
+            print(f"[*] OVMF variable-store template (environment override): {vars_fd}")
+            return code_fd, vars_fd
+        print(f"[-] ERROR: OVMF firmware override not found: {code_fd} / {vars_fd}", file=sys.stderr)
+        sys.exit(2)
+    candidates = []
+    if os.name == "nt":
+        qemu_dirs = [Path(tc.qemu).resolve().parent, Path(r"C:\Program Files\qemu")]
+        for qemu_dir in qemu_dirs:
+            share = qemu_dir / "share"
+            candidates += [
+                (share / "edk2-x86_64-code.fd", share / "edk2-i386-vars.fd"),
+                (share / "OVMF_CODE.fd", share / "OVMF_VARS.fd"),
+            ]
+    else:
+        candidates += [
+            (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+            (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
+            (Path("/usr/share/ovmf/OVMF_CODE_4M.fd"), Path("/usr/share/ovmf/OVMF_VARS_4M.fd")),
+            (Path("/usr/share/ovmf/OVMF_CODE.fd"), Path("/usr/share/ovmf/OVMF_VARS.fd")),
+            (Path("/usr/share/qemu/OVMF_CODE.fd"), Path("/usr/share/qemu/OVMF_VARS.fd")),
+            (Path("/usr/share/edk2-x86_64-code.fd"), Path("/usr/share/edk2-i386-vars.fd")),
+        ]
+    for code_fd, vars_fd in candidates:
+        if code_fd.is_file() and vars_fd.is_file():
+            print(f"[*] OVMF firmware code: {code_fd}")
+            print(f"[*] OVMF variable-store template: {vars_fd}")
+            return code_fd, vars_fd
+    print("[-] ERROR: UEFI verification requested but no OVMF/EDK2 x86_64 firmware was found on this host.", file=sys.stderr)
+    for code_fd, vars_fd in candidates:
+        print(f"    [-] Checked: {code_fd} | {vars_fd}", file=sys.stderr)
+    print("    Install the OVMF package (Debian/Ubuntu: sudo apt-get install ovmf) or point", file=sys.stderr)
+    print("    ARYNTRA_OVMF_CODE and ARYNTRA_OVMF_VARS at the firmware files on this host.", file=sys.stderr)
+    sys.exit(2)
+def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
+    """Boot the generated disk image under OVMF and verify kernel markers.
+
+    Validates that the exact same aryntra_os.img artifact used by the BIOS
+    verification is accepted by UEFI firmware, loaded through the Limine EFI
+    executable, and reaches the identical kernel operational state.
+    """
+    img_path = BUILD_DIR / "aryntra_os.img"
+    if not img_path.is_file():
+        img_path = build_disk_image(tc)
+    if not (CACHE_DIR / "BOOTX64.EFI").is_file():
+        print("[-] ERROR: Limine EFI executable (BOOTX64.EFI) is missing from the asset cache.", file=sys.stderr)
+        print("    Run 'python tools/build.py --target image' to fetch and stage UEFI assets.", file=sys.stderr)
+        sys.exit(1)
+    code_fd, vars_fd = find_ovmf_firmware(tc)
+    vars_copy = BUILD_DIR / "ovmf_vars.fd"
+    shutil.copyfile(vars_fd, vars_copy)  # writable private copy; template stays untouched
+    serial_log = BUILD_DIR / "serial_uefi.log"
+    if serial_log.exists():
+        serial_log.unlink()
+    print(f"[*] Executing automated UEFI boot verification in QEMU ({tc.qemu}) with OVMF...")
+    qemu_cmd = [
+        tc.qemu,
+        "-cpu", "max",
+        "-m", "256M",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={code_fd}",
+        "-drive", f"if=pflash,format=raw,file={vars_copy}",
+        "-drive", f"file={img_path},format=raw,if=ide",
+        "-serial", f"file:{serial_log}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown",
+    ]
+    try:
+        proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        print(f"[-] ERROR: Failed to launch QEMU for UEFI verification: {exc}", file=sys.stderr)
+        sys.exit(1)
+    halted = False
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        if serial_log.is_file() and serial_log.stat().st_size > 0:
+            text = serial_log.read_text(encoding="utf-8", errors="replace")
+            if "[STATUS] System halted safely" in text:
+                halted = True
+                break
+        time.sleep(0.25)
+    qemu_self_exit = proc.poll() is not None
+    if not qemu_self_exit:
+        proc.kill()
+    stdout, stderr = proc.communicate()
+    if not serial_log.is_file():
+        print("[-] FAILED (firmware): QEMU produced no serial output under UEFI.", file=sys.stderr)
+        print("    OVMF did not start or found no bootable media on the disk image.", file=sys.stderr)
+        if stderr:
+            print(stderr.decode("utf-8", errors="replace"), file=sys.stderr)
+        sys.exit(1)
+    output = serial_log.read_text(encoding="utf-8", errors="replace")
+    print("\n" + "=" * 40)
+    print("      CAPTURED SERIAL OUTPUT (UEFI / OVMF)")
+    print("=" * 40)
+    print(output.strip())
+    print("=" * 40 + "\n")
+    if not halted:
+        if qemu_self_exit:
+            print(f"[-] FAILED (qemu): QEMU exited prematurely (code {proc.returncode}) before the kernel halted safely.", file=sys.stderr)
+            if stderr:
+                print(stderr.decode("utf-8", errors="replace"), file=sys.stderr)
+        else:
+            print(f"[-] FAILED (timeout): UEFI boot did not reach the kernel's safe-halt state within {timeout_seconds}s.", file=sys.stderr)
+        if "limine:" not in output:
+            print("    Stage: firmware started, but the Limine EFI executable never loaded the kernel.", file=sys.stderr)
+        elif "[KERNEL] Entry point reached" not in output:
+            print("    Stage: Limine ran, but the kernel entry point never executed.", file=sys.stderr)
+        sys.exit(1)
+    required_markers = [
+        "[INIT] Early diagnostics initialized",
+        "[KERNEL] Entry point reached",
+        "[KERNEL] Architecture: x86_64",
+        "[BOOT] Bootloader handoff received",
+        "[BOOT] Bootloader: Limine",
+        "[BOOT] Boot information located",
+        "[BOOT] Boot information validated",
+        "[INIT] Kernel initialization started",
+        "[INIT] Kernel initialization completed",
+        "[STATUS] Aryntra kernel is operational",
+        "[STATUS] System halted safely",
+    ]
+    missing = [m for m in required_markers if m not in output]
+    if missing:
+        print("[-] Verification FAILED: Missing expected execution markers:", file=sys.stderr)
+        for m in missing:
+            print(f"    [-] {m}", file=sys.stderr)
+        if "limine:" not in output:
+            print("[-] Stage: OVMF booted the media, but the Limine EFI executable did not run.", file=sys.stderr)
+        elif "[KERNEL] Entry point reached" not in output:
+            print("[-] Stage: Limine loaded an image, but the kernel entry point did not execute.", file=sys.stderr)
+        elif "[BOOT] Boot information validated" not in output:
+            print("[-] Stage: kernel entry executed, but the boot handoff contract was not validated.", file=sys.stderr)
+        elif "[INIT] Kernel initialization completed" not in output:
+            print("[-] Stage: handoff validated, but kernel initialization did not complete.", file=sys.stderr)
+        sys.exit(1)
+    print("[+] All UEFI boot verification markers DETECTED and VALIDATED successfully.")
+    print("[+] UEFI path (OVMF -> Limine -> Aryntra kernel) reached the same operational state as the BIOS path.")
+def run_qemu_uefi_interactive(tc: Toolchain):
+    img_path = BUILD_DIR / "aryntra_os.img"
+    if not img_path.is_file():
+        img_path = build_disk_image(tc)
+    code_fd, vars_fd = find_ovmf_firmware(tc)
+    vars_copy = BUILD_DIR / "ovmf_vars.fd"
+    shutil.copyfile(vars_fd, vars_copy)
+    print("[*] Launching interactive QEMU session with OVMF (UEFI) firmware...")
+    subprocess.run([
+        tc.qemu,
+        "-cpu", "max",
+        "-m", "256M",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={code_fd}",
+        "-drive", f"if=pflash,format=raw,file={vars_copy}",
+        "-drive", f"file={img_path},format=raw,if=ide",
+        "-serial", "stdio",
+        "-no-reboot",
+    ])
 def run_qemu_interactive(tc: Toolchain, debug=False):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
@@ -684,10 +861,10 @@ def run_qemu_interactive(tc: Toolchain, debug=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1)")
+    parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1, MS-02.2)")
     parser.add_argument(
         "--target",
-        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "run", "debug", "clean"],
+        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "run", "run-uefi", "debug", "clean"],
         default="all",
         help="Target subsystem to build or execute",
     )
@@ -714,6 +891,10 @@ def main():
         verify_artifacts(tc)
     elif args.target == "boot-verify":
         run_boot_verification(tc)
+    elif args.target == "uefi-verify":
+        run_uefi_verification(tc)
+    elif args.target == "run-uefi":
+        run_qemu_uefi_interactive(tc)
     elif args.target == "run":
         run_qemu_interactive(tc, debug=False)
     elif args.target == "debug":
@@ -728,6 +909,7 @@ def main():
         build_disk_image(tc)
         verify_artifacts(tc)
         run_boot_verification(tc)
+        run_uefi_verification(tc)
 
 
 if __name__ == "__main__":
