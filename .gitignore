@@ -20,6 +20,9 @@
 *.tmp
 *.temp
 
+# Local mentor-facing explanation (not part of the repository baseline)
+/ARYNTRA_OS_EXPLAINED.md
+
 # Environment and secrets
 .env
 .env.*
