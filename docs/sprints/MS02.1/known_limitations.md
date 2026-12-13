@@ -1,4 +1,4 @@
-# MS-02.1 Known Limitations & Carry-Forward Items
+﻿# MS-02.1 Known Limitations & Carry-Forward Items
 
 ## 1. Deliberate Scope Limitations
 
@@ -15,3 +15,6 @@ MS-02.2 will expand on this foundation by adding:
 * Full OVMF UEFI firmware validation.
 * GDT and IDT exception handling with structured register dump on fault.
 * Early physical memory frame allocator initialized from `aryntra::boot::BootInfo`.
+---
+### Addendum (MS-02.2 Scope Clarification)
+* **Historical Roadmap Alignment:** The note above mentioning GDT/IDT in MS-02.2 was a draft carry-forward typo. In accordance with docs/architecture/OVERVIEW.md, MS-02.2 is dedicated strictly to **UEFI Boot Validation: BIOS and UEFI Parity**. GDT, IDT, and CPU exception handling are scheduled for **MS-02.4**, following Memory Management (MS-02.3).
