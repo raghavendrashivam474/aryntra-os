@@ -4,9 +4,10 @@ Aryntra OS is an experimental, capability-oriented operating system kernel targe
 
 ## Current Milestone
 
-* **Milestone:** MS-02.2 — UEFI Boot Validation: BIOS and UEFI Parity
+* **Milestone:** MS-02.3 — Physical and Virtual Memory Management (PMM / VMM)
 * **Boot Protocol:** Limine v8.7.0 (64-bit Higher-Half Direct Map Protocol)
 * **Firmware Support:** Dual Boot Parity — Legacy BIOS (SeaBIOS) and UEFI (OVMF/EDK2) reaching the same kernel ELF entry and handoff contract.
+* **Memory Management:** Native 4 KiB bitmap physical frame allocator (PMM) and 4-level x86-64 virtual memory manager (VMM) with HHDM translation and controlled page mapping.
 
 ## Architecture & Boot Pipeline
 
@@ -30,7 +31,11 @@ boot/entry.asm -> boot/handoff.cpp -> kernel/main.cpp
             |
             v
    [ Internal BootInfo Contract ]
-COM1 Diagnostics · Memory Map · Safe Halt
+COM1 Diagnostics · Normalized Memory Map
+            |
+            v
+[ Native Memory Management (MS-02.3) ]
+PMM (Bitmap Frame Allocator) · VMM (4-Level Paging & Mapping) · Safe Halt
 
 ```
 
@@ -66,3 +71,4 @@ python tools/build.py --target clean
 * **Boot Protocol:** `docs/decisions/ADR-0002-BOOTLOADER-AND-BOOT-PROTOCOL.md`
 * **Milestone MS-02.1 Report:** `docs/sprints/MS02.1/sprint_completion_report.md`
 * **Milestone MS-02.2 Report:** `docs/sprints/MS02.2/sprint_completion_report.md`
+* **Milestone MS-02.3 Report:** `docs/sprints/MS02.3/sprint_completion_report.md`
