@@ -4,10 +4,11 @@ Aryntra OS is an experimental, capability-oriented operating system kernel targe
 
 ## Current Milestone
 
-* **Milestone:** MS-02.3 — Physical and Virtual Memory Management (PMM / VMM)
+* **Milestone:** MS-03.1 — Interrupt & Timer Infrastructure (LAPIC, I/O APIC, IRQ Dispatch, LAPIC Periodic Timer)
 * **Boot Protocol:** Limine v8.7.0 (64-bit Higher-Half Direct Map Protocol)
 * **Firmware Support:** Dual Boot Parity — Legacy BIOS (SeaBIOS) and UEFI (OVMF/EDK2) reaching the same kernel ELF entry and handoff contract.
-* **Memory Management:** Native 4 KiB bitmap physical frame allocator (PMM) and 4-level x86-64 virtual memory manager (VMM) with HHDM translation and controlled page mapping.
+* **Memory Management:** Native 4 KiB bitmap physical frame allocator (PMM) and 4-level x86-64 virtual memory manager (VMM) with HHDM translation and uncacheable MMIO page mapping.
+* **CPU Descriptors & Interrupts:** GDT, TSS (IST1 double-fault stack), IDT (256 gates), Local APIC, I/O APIC routing, and LAPIC periodic hardware timer.
 
 ## Architecture & Boot Pipeline
 
@@ -35,7 +36,15 @@ COM1 Diagnostics · Normalized Memory Map
             |
             v
 [ Native Memory Management (MS-02.3) ]
-PMM (Bitmap Frame Allocator) · VMM (4-Level Paging & Mapping) · Safe Halt
+PMM (Bitmap Frame Allocator) · VMM (4-Level Paging & Mapping)
+            |
+            v
+[ CPU Descriptors & Exceptions (MS-02.4) ]
+GDT · TSS (IST1) · IDT (256 Gates) · Controlled #PF Triage
+            |
+            v
+[ Interrupt & Timer Infrastructure (MS-03.1) ]
+Local APIC · I/O APIC Routing · IRQ Dispatch · LAPIC Timer · Safe Halt
 
 ```
 
@@ -72,3 +81,5 @@ python tools/build.py --target clean
 * **Milestone MS-02.1 Report:** `docs/sprints/MS02.1/sprint_completion_report.md`
 * **Milestone MS-02.2 Report:** `docs/sprints/MS02.2/sprint_completion_report.md`
 * **Milestone MS-02.3 Report:** `docs/sprints/MS02.3/sprint_completion_report.md`
+* **Milestone MS-02.4 Report:** `docs/sprints/MS02.4/sprint_completion_report.md`
+* **Milestone MS-03.1 Report:** `docs/sprints/MS03.1/sprint_completion_report.md`
