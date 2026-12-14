@@ -1,4 +1,4 @@
-// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1, MS-02.3)
+﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1, MS-02.3, MS-02.4)
 
 #include <stddef.h>
 #include <stdint.h>
@@ -8,6 +8,7 @@
 #include "include/serial.hpp"
 #include "include/memory/physical_memory.hpp"
 #include "include/memory/virtual_memory.hpp"
+#include "include/arch/x86_64/interrupts.hpp"
 
 extern "C" int rust_runtime_prototype_add(int a, int b);
 
@@ -216,8 +217,25 @@ namespace aryntra::kernel {
     serial::write_line("[MEMORY] Memory subsystem initialization completed");
     serial::write_line("");
 
-    // 6. Report final operational status and enter safe halt state
+    // 6. CPU Descriptors & Exception Subsystem (MS-02.4)
+    serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization started");
+    serial::write_line("");
+    if (!arch::x86_64::initialize_descriptors()) {
+        panic("DESCRIPTORS_INIT", "CPU descriptor subsystem initialization failed");
+    }
+    serial::write_line("");
+    serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization completed");
+    serial::write_line("");
+
+#ifdef ARYNTRA_TEST_PAGE_FAULT
+    serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
+    volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
+    *bad_ptr = 0xCAFEBABE13374242ULL;
+#endif
+
+    // 7. Report final operational status and enter safe halt state
     serial::write_line("[STATUS] Aryntra memory management operational");
+    serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
     serial::write_line("[STATUS] No scheduler available");
     serial::write_line("[STATUS] System halted safely");
 

@@ -1,8 +1,9 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
-Aryntra OS — Build & Verification Orchestration Engine (MS-02.1)
+Aryntra OS — Build & Verification Orchestration Engine (MS-02.1, MS-02.2, MS-02.3, MS-02.4)
 Cross-platform build system for x86-64 freestanding prototype, bootable
-kernel, FAT16 disk image packaging, and automated QEMU execution/verification.
+kernel, FAT16 disk image packaging, automated QEMU execution/verification,
+and controlled CPU exception triage testing.
 """
 
 import argparse
@@ -46,40 +47,35 @@ class Toolchain:
         self.nasm = self._find_tool(["nasm"])
         self.cargo = self._find_tool(["cargo"])
         self.rustc = self._find_tool(["rustc"])
-        self.llvm_objdump = self._find_tool(["llvm-objdump", "objdump"])
+        self.llvm_objdump = self._find_optional_tool(["llvm-objdump", "objdump"])
         self.qemu = self._find_qemu()
 
     def _find_tool(self, candidates):
-        user_tools_bin = Path.home() / "Tools" / "LLVM" / "bin"
-        strawberry_bin = Path(r"C:\Strawberry\c\bin")
-        paths_to_check = []
-        if user_tools_bin.is_dir():
-            paths_to_check.append(str(user_tools_bin))
-        if strawberry_bin.is_dir():
-            paths_to_check.append(str(strawberry_bin))
+        for name in candidates:
+            path = shutil.which(name)
+            if path:
+                return path
+        print(f"[-] ERROR: Required tool not found: {candidates[0]}", file=sys.stderr)
+        sys.exit(1)
 
-        for cand in candidates:
-            found = shutil.which(cand)
-            if found:
-                return found
-            for p in paths_to_check:
-                exe_cand = Path(p) / (cand + ".exe" if os.name == "nt" else cand)
-                if exe_cand.is_file():
-                    return str(exe_cand)
-        return candidates[0]
+    def _find_optional_tool(self, candidates):
+        for name in candidates:
+            path = shutil.which(name)
+            if path:
+                return path
+        return None
 
     def _find_qemu(self):
-        candidates = ["qemu-system-x86_64", "qemu-system-x86_64.exe"]
-        for c in candidates:
-            found = shutil.which(c)
-            if found:
-                return found
+        env_qemu = os.environ.get("ARYNTRA_QEMU")
+        if env_qemu and Path(env_qemu).is_file():
+            return env_qemu
+        for name in ["qemu-system-x86_64", "qemu-system-x86_64.exe"]:
+            path = shutil.which(name)
+            if path:
+                return path
         if os.name == "nt":
-            standard_paths = [
-                Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe"),
-                Path.home() / "Tools" / "QEMU" / "qemu-system-x86_64.exe",
-            ]
-            for p in standard_paths:
+            for default_dir in [Path(r"C:\Program Files\qemu"), Path(r"C:\qemu")]:
+                p = default_dir / "qemu-system-x86_64.exe"
                 if p.is_file():
                     return str(p)
         return "qemu-system-x86_64"
@@ -214,16 +210,23 @@ def build_link_prototype(tc: Toolchain):
     return out_elf
 
 
-# --- MS-02.1 Kernel Targets ---
+# --- MS-02.1 - MS-02.4 Kernel Targets ---
 
-def build_kernel_objects(tc: Toolchain):
-    print("[*] Compiling MS-02.1 bootable kernel objects...")
+def build_kernel_objects(tc: Toolchain, extra_defines=None):
+    if extra_defines is None:
+        extra_defines = []
+    print("[*] Compiling kernel objects (MS-02.1 - MS-02.4)...")
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Assembly entry
+    # 1a. Assembly entry
     entry_asm = REPO_ROOT / "boot" / "entry.asm"
     entry_obj = BUILD_DIR / "boot_entry.o"
     tc.run_cmd([tc.nasm, "-f", "elf64", str(entry_asm), "-o", str(entry_obj)], "NASM kernel entry assembly")
+
+    # 1b. Exception / Interrupt Assembly Stubs (MS-02.4)
+    stubs_asm = REPO_ROOT / "kernel" / "arch" / "x86_64" / "interrupt_stubs.asm"
+    stubs_obj = BUILD_DIR / "interrupt_stubs.o"
+    tc.run_cmd([tc.nasm, "-f", "elf64", str(stubs_asm), "-o", str(stubs_obj)], "NASM interrupt stubs assembly")
 
     # 2. C++ source files
     cpp_sources = [
@@ -231,6 +234,10 @@ def build_kernel_objects(tc: Toolchain):
         ("kernel/serial.cpp", "kernel_serial.o"),
         ("kernel/memory/physical_memory.cpp", "kernel_pmm.o"),
         ("kernel/memory/virtual_memory.cpp", "kernel_vmm.o"),
+        ("kernel/arch/x86_64/gdt.cpp", "kernel_gdt.o"),
+        ("kernel/arch/x86_64/tss.cpp", "kernel_tss.o"),
+        ("kernel/arch/x86_64/idt.cpp", "kernel_idt.o"),
+        ("kernel/arch/x86_64/interrupts.cpp", "kernel_interrupts.o"),
         ("kernel/panic.cpp", "kernel_panic.o"),
         ("kernel/main.cpp", "kernel_main.o"),
     ]
@@ -248,9 +255,9 @@ def build_kernel_objects(tc: Toolchain):
         "-mgeneral-regs-only",
         "-Wall",
         "-Wextra",
-    ]
+    ] + extra_defines
 
-    objects = [entry_obj]
+    objects = [entry_obj, stubs_obj]
     for src_rel, obj_name in cpp_sources:
         src_path = REPO_ROOT / src_rel
         obj_path = BUILD_DIR / obj_name
@@ -268,11 +275,11 @@ def build_kernel_objects(tc: Toolchain):
     return objects
 
 
-def build_kernel_elf(tc: Toolchain):
-    objects = build_kernel_objects(tc)
-    print("[*] Linking bootable kernel binary (ld.lld -> higher-half ELF64)...")
+def build_kernel_elf(tc: Toolchain, out_name="aryntra_kernel.elf", extra_defines=None):
+    objects = build_kernel_objects(tc, extra_defines=extra_defines)
+    print(f"[*] Linking bootable kernel binary (ld.lld -> higher-half ELF64: {out_name})...")
     linker_script = REPO_ROOT / "scripts" / "linker" / "kernel.ld"
-    out_elf = BUILD_DIR / "aryntra_kernel.elf"
+    out_elf = BUILD_DIR / out_name
 
     cmd = [
         tc.ld_lld,
@@ -331,10 +338,10 @@ def ensure_limine_assets(tc: Toolchain):
 
 # --- Disk Image Packaging ---
 
-def build_disk_image(tc: Toolchain):
-    kernel_elf = BUILD_DIR / "aryntra_kernel.elf"
+def build_disk_image(tc: Toolchain, kernel_elf_name="aryntra_kernel.elf", img_name="aryntra_os.img"):
+    kernel_elf = BUILD_DIR / kernel_elf_name
     if not kernel_elf.is_file():
-        kernel_elf = build_kernel_elf(tc)
+        kernel_elf = build_kernel_elf(tc, out_name=kernel_elf_name)
 
     installer = ensure_limine_assets(tc)
     limine_conf_src = REPO_ROOT / "boot" / "limine.conf"
@@ -343,7 +350,7 @@ def build_disk_image(tc: Toolchain):
     bios_sys_bytes = (CACHE_DIR / "limine-bios.sys").read_bytes()
     bootx64_bytes = (CACHE_DIR / "BOOTX64.EFI").read_bytes()
 
-    img_path = BUILD_DIR / "aryntra_os.img"
+    img_path = BUILD_DIR / img_name
     print(f"[*] Packaging FAT16 bootable disk image: {img_path.name}...")
 
     files_to_embed = [
@@ -588,16 +595,34 @@ def verify_artifacts(tc: Toolchain):
                 sys.exit(1)
         print("[+] Kernel ELF Magic bytes verified: 64-bit ELF format (7F 45 4C 46, Class 2)")
 
-    try:
-        res = subprocess.run([tc.llvm_objdump, "-f", str(proto_elf)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if res.returncode == 0:
-            for line in res.stdout.splitlines():
-                if "file format" in line or "architecture" in line or "start address" in line:
-                    print(f"    [prototype] {line.strip()}")
-    except Exception:
-        pass
-
     print("[+] All artifact verification checks PASSED successfully.")
+
+
+REQUIRED_BOOT_MARKERS = [
+    "[INIT] Early diagnostics initialized",
+    "[KERNEL] Entry point reached",
+    "[KERNEL] Architecture: x86_64",
+    "[BOOT] Bootloader handoff received",
+    "[BOOT] Bootloader: Limine",
+    "[BOOT] Boot information located",
+    "[BOOT] Boot information validated",
+    "[INIT] Kernel initialization started",
+    "[INIT] Kernel initialization completed",
+    "[PMM] Physical memory manager initialized",
+    "[PMM] Allocator integrity verified",
+    "[VMM] Existing paging environment inspected",
+    "[VMM] Mapping integrity verified",
+    "[GDT] GDT loaded successfully",
+    "[TSS] Double-fault IST stack configured",
+    "[TSS] Task Register loaded successfully",
+    "[IDT] CPU exception handlers installed: 0-31",
+    "[IDT] 256 descriptor gates populated",
+    "[IDT] IDTR loaded successfully",
+    "[EXCEPTION] Exception infrastructure initialized",
+    "[STATUS] Aryntra memory management operational",
+    "[STATUS] Aryntra CPU descriptor subsystem operational",
+    "[STATUS] System halted safely",
+]
 
 
 def run_boot_verification(tc: Toolchain, timeout_seconds=5):
@@ -639,21 +664,7 @@ def run_boot_verification(tc: Toolchain, timeout_seconds=5):
     print(output.strip())
     print("=" * 40 + "\n")
 
-    required_markers = [
-        "[INIT] Early diagnostics initialized",
-        "[KERNEL] Entry point reached",
-        "[KERNEL] Architecture: x86_64",
-        "[BOOT] Bootloader handoff received",
-        "[BOOT] Bootloader: Limine",
-        "[BOOT] Boot information located",
-        "[BOOT] Boot information validated",
-        "[INIT] Kernel initialization started",
-        "[INIT] Kernel initialization completed",
-        "[STATUS] Aryntra memory management operational",
-        "[STATUS] System halted safely",
-    ]
-
-    missing = [m for m in required_markers if m not in output]
+    missing = [m for m in REQUIRED_BOOT_MARKERS if m not in output]
     if missing:
         print(f"[-] Verification FAILED: Missing expected execution markers:", file=sys.stderr)
         for m in missing:
@@ -667,13 +678,6 @@ def run_boot_verification(tc: Toolchain, timeout_seconds=5):
 # MS-02.2: UEFI (OVMF) firmware discovery and boot verification
 # ---------------------------------------------------------------------------
 def find_ovmf_firmware(tc: Toolchain):
-    """Locate OVMF/EDK2 x86_64 UEFI firmware (code + vars template) on this host.
-
-    Returns (code_fd, vars_fd) or exits with a clear diagnostic. The firmware
-    files are only ever read: the caller copies the variable-store template
-    into build/ before attaching it to QEMU, so the installed template is
-    never modified. This function never silently falls back to the BIOS path.
-    """
     env_code = os.environ.get("ARYNTRA_OVMF_CODE")
     env_vars = os.environ.get("ARYNTRA_OVMF_VARS")
     if env_code or env_vars:
@@ -713,26 +717,19 @@ def find_ovmf_firmware(tc: Toolchain):
     print("[-] ERROR: UEFI verification requested but no OVMF/EDK2 x86_64 firmware was found on this host.", file=sys.stderr)
     for code_fd, vars_fd in candidates:
         print(f"    [-] Checked: {code_fd} | {vars_fd}", file=sys.stderr)
-    print("    Install the OVMF package (Debian/Ubuntu: sudo apt-get install ovmf) or point", file=sys.stderr)
-    print("    ARYNTRA_OVMF_CODE and ARYNTRA_OVMF_VARS at the firmware files on this host.", file=sys.stderr)
     sys.exit(2)
-def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
-    """Boot the generated disk image under OVMF and verify kernel markers.
 
-    Validates that the exact same aryntra_os.img artifact used by the BIOS
-    verification is accepted by UEFI firmware, loaded through the Limine EFI
-    executable, and reaches the identical kernel operational state.
-    """
+
+def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
         img_path = build_disk_image(tc)
     if not (CACHE_DIR / "BOOTX64.EFI").is_file():
         print("[-] ERROR: Limine EFI executable (BOOTX64.EFI) is missing from the asset cache.", file=sys.stderr)
-        print("    Run 'python tools/build.py --target image' to fetch and stage UEFI assets.", file=sys.stderr)
         sys.exit(1)
     code_fd, vars_fd = find_ovmf_firmware(tc)
     vars_copy = BUILD_DIR / "ovmf_vars.fd"
-    shutil.copyfile(vars_fd, vars_copy)  # writable private copy; template stays untouched
+    shutil.copyfile(vars_fd, vars_copy)
     serial_log = BUILD_DIR / "serial_uefi.log"
     if serial_log.exists():
         serial_log.unlink()
@@ -771,9 +768,6 @@ def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
     stdout, stderr = proc.communicate()
     if not serial_log.is_file():
         print("[-] FAILED (firmware): QEMU produced no serial output under UEFI.", file=sys.stderr)
-        print("    OVMF did not start or found no bootable media on the disk image.", file=sys.stderr)
-        if stderr:
-            print(stderr.decode("utf-8", errors="replace"), file=sys.stderr)
         sys.exit(1)
     output = serial_log.read_text(encoding="utf-8", errors="replace")
     print("\n" + "=" * 40)
@@ -782,46 +776,92 @@ def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
     print(output.strip())
     print("=" * 40 + "\n")
     if not halted:
-        if qemu_self_exit:
-            print(f"[-] FAILED (qemu): QEMU exited prematurely (code {proc.returncode}) before the kernel halted safely.", file=sys.stderr)
-            if stderr:
-                print(stderr.decode("utf-8", errors="replace"), file=sys.stderr)
-        else:
-            print(f"[-] FAILED (timeout): UEFI boot did not reach the kernel's safe-halt state within {timeout_seconds}s.", file=sys.stderr)
-        if "limine:" not in output:
-            print("    Stage: firmware started, but the Limine EFI executable never loaded the kernel.", file=sys.stderr)
-        elif "[KERNEL] Entry point reached" not in output:
-            print("    Stage: Limine ran, but the kernel entry point never executed.", file=sys.stderr)
+        print(f"[-] FAILED: UEFI boot did not reach safe halt.", file=sys.stderr)
         sys.exit(1)
-    required_markers = [
-        "[INIT] Early diagnostics initialized",
-        "[KERNEL] Entry point reached",
-        "[KERNEL] Architecture: x86_64",
-        "[BOOT] Bootloader handoff received",
-        "[BOOT] Bootloader: Limine",
-        "[BOOT] Boot information located",
-        "[BOOT] Boot information validated",
-        "[INIT] Kernel initialization started",
-        "[INIT] Kernel initialization completed",
-        "[STATUS] Aryntra memory management operational",
-        "[STATUS] System halted safely",
-    ]
-    missing = [m for m in required_markers if m not in output]
+
+    missing = [m for m in REQUIRED_BOOT_MARKERS if m not in output]
     if missing:
         print("[-] Verification FAILED: Missing expected execution markers:", file=sys.stderr)
         for m in missing:
             print(f"    [-] {m}", file=sys.stderr)
-        if "limine:" not in output:
-            print("[-] Stage: OVMF booted the media, but the Limine EFI executable did not run.", file=sys.stderr)
-        elif "[KERNEL] Entry point reached" not in output:
-            print("[-] Stage: Limine loaded an image, but the kernel entry point did not execute.", file=sys.stderr)
-        elif "[BOOT] Boot information validated" not in output:
-            print("[-] Stage: kernel entry executed, but the boot handoff contract was not validated.", file=sys.stderr)
-        elif "[INIT] Kernel initialization completed" not in output:
-            print("[-] Stage: handoff validated, but kernel initialization did not complete.", file=sys.stderr)
         sys.exit(1)
     print("[+] All UEFI boot verification markers DETECTED and VALIDATED successfully.")
-    print("[+] UEFI path (OVMF -> Limine -> Aryntra kernel) reached the same operational state as the BIOS path.")
+
+
+# ---------------------------------------------------------------------------
+# MS-02.4: Controlled CPU Exception Verification (#PF Triage)
+# ---------------------------------------------------------------------------
+def run_exception_verification(tc: Toolchain, timeout_seconds=5):
+    print("\n" + "=" * 60)
+    print("   MS-02.4 CONTROLLED PAGE FAULT (#PF) VERIFICATION SUITE")
+    print("=" * 60)
+
+    # 1. Build test kernel ELF with ARYNTRA_TEST_PAGE_FAULT defined
+    pf_elf = build_kernel_elf(tc, out_name="aryntra_kernel_pf_test.elf", extra_defines=["-DARYNTRA_TEST_PAGE_FAULT"])
+
+    # 2. Package test disk image
+    pf_img = build_disk_image(tc, kernel_elf_name="aryntra_kernel_pf_test.elf", img_name="aryntra_pf_test.img")
+
+    # 3. Run QEMU with serial capture
+    pf_serial = BUILD_DIR / "serial_pf_test.log"
+    if pf_serial.exists():
+        pf_serial.unlink()
+
+    print(f"[*] Booting controlled exception test image in QEMU ({tc.qemu})...")
+    qemu_cmd = [
+        tc.qemu,
+        "-cpu", "max",
+        "-m", "256M",
+        "-drive", f"file={pf_img},format=raw,if=ide",
+        "-serial", f"file:{pf_serial}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown",
+    ]
+
+    proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(timeout_seconds)
+
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+
+    if not pf_serial.is_file():
+        print("[-] Exception Verification FAILED: No serial output produced!", file=sys.stderr)
+        sys.exit(1)
+
+    output = pf_serial.read_text(encoding="utf-8", errors="replace")
+    print("\n" + "=" * 40)
+    print("   CAPTURED SERIAL OUTPUT (EXCEPTION TEST)")
+    print("=" * 40)
+    print(output.strip())
+    print("=" * 40 + "\n")
+
+    required_pf_markers = [
+        "[EXCEPTION] Page Fault (#PF)",
+        "[EXCEPTION] Vector: 14",
+        "[EXCEPTION] Fault Address (CR2): 0xFFFFDEADBEEF0000",
+        "[EXCEPTION] Cause: Non-present page",
+        "[EXCEPTION] Access: Write",
+        "[EXCEPTION] Privilege: Supervisor",
+        "[EXCEPTION] Register State:",
+        "[PANIC] Critical early kernel failure detected",
+        "[PANIC] Stage: EXCEPTION",
+        "[PANIC] Reason: Fatal CPU exception",
+        "[STATUS] System halted safely (failure state)",
+    ]
+
+    missing = [m for m in required_pf_markers if m not in output]
+    if missing:
+        print("[-] Exception Verification FAILED: Missing required fault triage markers:", file=sys.stderr)
+        for m in missing:
+            print(f"    [-] {m}", file=sys.stderr)
+        sys.exit(1)
+
+    print("[+] All controlled Page Fault diagnostics DETECTED and VERIFIED successfully.")
+    print("[+] Architectural state, CR2, error code, and deterministic halt confirmed.")
+
+
 def run_qemu_uefi_interactive(tc: Toolchain):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
@@ -840,6 +880,8 @@ def run_qemu_uefi_interactive(tc: Toolchain):
         "-serial", "stdio",
         "-no-reboot",
     ])
+
+
 def run_qemu_interactive(tc: Toolchain, debug=False):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
@@ -863,10 +905,10 @@ def run_qemu_interactive(tc: Toolchain, debug=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1, MS-02.2)")
+    parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1 - MS-02.4)")
     parser.add_argument(
         "--target",
-        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "run", "run-uefi", "debug", "clean"],
+        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "run", "run-uefi", "debug", "clean"],
         default="all",
         help="Target subsystem to build or execute",
     )
@@ -895,6 +937,8 @@ def main():
         run_boot_verification(tc)
     elif args.target == "uefi-verify":
         run_uefi_verification(tc)
+    elif args.target == "exception-verify":
+        run_exception_verification(tc)
     elif args.target == "run-uefi":
         run_qemu_uefi_interactive(tc)
     elif args.target == "run":
@@ -912,6 +956,7 @@ def main():
         verify_artifacts(tc)
         run_boot_verification(tc)
         run_uefi_verification(tc)
+        run_exception_verification(tc)
 
 
 if __name__ == "__main__":
