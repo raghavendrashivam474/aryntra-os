@@ -330,7 +330,7 @@ def ensure_limine_assets(tc: Toolchain):
         installer_bin = CACHE_DIR / "limine"
         if not installer_bin.is_file():
             print("[*] Compiling Linux host Limine installer (limine.c)...")
-            cmd = [tc.clang_c, "-O2", "-std=c11", str(CACHE_DIR / "limine.c"), "-o", str(installer_bin)]
+            cmd = [tc.clang_c, "-O2", "-std=c11", "-I", str(CACHE_DIR), str(CACHE_DIR / "limine.c"), "-o", str(installer_bin)]
             tc.run_cmd(cmd, "Limine host installer compilation")
             installer_bin.chmod(0o755)
         return installer_bin
