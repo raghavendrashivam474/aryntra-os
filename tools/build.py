@@ -33,6 +33,7 @@ LIMINE_BASE_URL = f"https://raw.githubusercontent.com/limine-bootloader/limine/{
 PINNED_HASHES = {
     "limine-bios.sys": "b94bd7ae8a7faf58c7c9ba727b7becfe2f5161b2c5b60096e98853aa263f5150",
     "BOOTX64.EFI": "51ca2b20ed14bbc678a396cdfb0c1d941acbc155cabebc9bfafabe4cdae1be73",
+    "limine-bios-hdd.h": "2b58563f9f274b5abc49637f3e70d798fbe4dd03ec5974fa2733a33e320ca2b0",
     "limine.c": "bf95953c35a342d9c5b83a88a8c18933a662b6af5c00a3edc131daefe748dc47",
     "limine.exe": "4ce7b2f211b7ec6f47409671ada077560638ac802b9d28fc9aaa294d00586da4",
 }
