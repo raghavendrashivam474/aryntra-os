@@ -229,6 +229,8 @@ def build_kernel_objects(tc: Toolchain):
     cpp_sources = [
         ("boot/handoff.cpp", "boot_handoff.o"),
         ("kernel/serial.cpp", "kernel_serial.o"),
+        ("kernel/memory/physical_memory.cpp", "kernel_pmm.o"),
+        ("kernel/memory/virtual_memory.cpp", "kernel_vmm.o"),
         ("kernel/panic.cpp", "kernel_panic.o"),
         ("kernel/main.cpp", "kernel_main.o"),
     ]
@@ -647,7 +649,7 @@ def run_boot_verification(tc: Toolchain, timeout_seconds=5):
         "[BOOT] Boot information validated",
         "[INIT] Kernel initialization started",
         "[INIT] Kernel initialization completed",
-        "[STATUS] Aryntra kernel is operational",
+        "[STATUS] Aryntra memory management operational",
         "[STATUS] System halted safely",
     ]
 
@@ -801,7 +803,7 @@ def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
         "[BOOT] Boot information validated",
         "[INIT] Kernel initialization started",
         "[INIT] Kernel initialization completed",
-        "[STATUS] Aryntra kernel is operational",
+        "[STATUS] Aryntra memory management operational",
         "[STATUS] System halted safely",
     ]
     missing = [m for m in required_markers if m not in output]

@@ -1,4 +1,5 @@
 /* Aryntra OS - MS-02.1 Higher-Half x86-64 Kernel Linker Script */
+
 OUTPUT_FORMAT(elf64-x86-64)
 OUTPUT_ARCH(i386:x86-64)
 ENTRY(_start)
@@ -15,6 +16,7 @@ SECTIONS
 {
     /* Canonical x86-64 higher-half kernel virtual base */
     . = 0xFFFFFFFF80000000;
+    __kernel_start = .;
 
     .limine_requests : ALIGN(4K) {
         KEEP(*(.limine_requests_start))
@@ -42,6 +44,9 @@ SECTIONS
         *(COMMON)
         *(.bss .bss.*)
     } :data
+
+    . = ALIGN(4K);
+    __kernel_end = .;
 
     /DISCARD/ : {
         *(.comment)

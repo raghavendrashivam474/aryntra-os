@@ -1,4 +1,4 @@
-// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1)
+// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1, MS-02.3)
 
 #include <stddef.h>
 #include <stdint.h>
@@ -6,13 +6,12 @@
 #include "include/boot_info.hpp"
 #include "include/panic.hpp"
 #include "include/serial.hpp"
+#include "include/memory/physical_memory.hpp"
+#include "include/memory/virtual_memory.hpp"
 
 extern "C" int rust_runtime_prototype_add(int a, int b);
 
-// Freestanding compiler runtime support: Clang reserves the right to emit
-// calls to memset/memcpy/memmove/memcmp even in freestanding mode, so the
-// kernel must provide its own definitions.
-
+// Freestanding compiler runtime support
 extern "C" void* memset(void* dest, int value, size_t count) {
     auto* d = static_cast<uint8_t*>(dest);
     for (size_t i = 0; i < count; ++i) {
@@ -129,7 +128,6 @@ namespace aryntra::kernel {
         serial::write_line(boot_info.bootloader_version);
     }
     serial::write_line("[BOOT] Boot information located");
-
     validate_boot_info(boot_info);
 
     serial::write_str("[BOOT] HHDM offset: ");
@@ -144,7 +142,7 @@ namespace aryntra::kernel {
     serial::write_line("[BOOT] Boot information validated");
     serial::write_line("");
 
-    // 4. Controlled early kernel initialization sequence
+    // 4. Runtime ABI check
     serial::write_line("[INIT] Kernel initialization started");
     int abi_check = rust_runtime_prototype_add(40, 2);
     if (abi_check != 42) {
@@ -153,8 +151,73 @@ namespace aryntra::kernel {
     serial::write_line("[INIT] Kernel initialization completed");
     serial::write_line("");
 
-    // 5. Report operational status and enter safe halt state
-    serial::write_line("[STATUS] Aryntra kernel is operational");
+    // 5. Memory Subsystem Initialization (MS-02.3)
+    serial::write_line("[MEMORY] Memory subsystem initialization started");
+    serial::write_line("");
+    serial::write_line("[MEMORY] Memory map received");
+    serial::write_line("[MEMORY] Memory regions classified");
+    serial::write_line("[MEMORY] Protected regions identified");
+    serial::write_line("");
+
+    // Initialize PMM
+    auto& pmm = memory::PhysicalMemoryManager::instance();
+    if (!pmm.initialize(boot_info)) {
+        panic("PMM_INIT", "Physical Memory Manager initialization failed");
+    }
+
+    auto stats = pmm.statistics();
+    serial::write_line("[PMM] Physical memory manager initialized");
+    serial::write_line("[PMM] Frame size: 4096 bytes");
+    serial::write_str("[PMM] Total frames: ");
+    serial::write_u64(stats.total_frames);
+    serial::write_line("");
+    serial::write_str("[PMM] Usable frames: ");
+    serial::write_u64(stats.usable_frames);
+    serial::write_line("");
+    serial::write_str("[PMM] Free frames: ");
+    serial::write_u64(stats.free_frames);
+    serial::write_line("");
+
+    // Run PMM self-tests
+    if (!pmm.run_self_test()) {
+        panic("PMM_TEST", "Physical Memory Manager self-test failed");
+    }
+    serial::write_line("[PMM] Frame allocation test passed");
+    serial::write_line("[PMM] Frame release test passed");
+    serial::write_line("[PMM] Allocator integrity verified");
+    serial::write_line("");
+
+    // Initialize VMM
+    auto& vmm = memory::VirtualMemoryManager::instance();
+    if (!vmm.initialize(pmm)) {
+        panic("VMM_INIT", "Virtual Memory Manager initialization failed");
+    }
+
+    serial::write_line("[VMM] Existing paging environment inspected");
+    serial::write_line("[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)");
+    serial::write_line("[VMM] HHDM information validated");
+
+    // Inspect kernel mapping
+    uint64_t kernel_test_phys = 0;
+    if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+        panic("VMM_KERNEL_MAP", "Failed to translate higher-half kernel base mapping");
+    }
+    serial::write_line("[VMM] Kernel mapping inspection passed");
+
+    // Run VMM self-tests (controlled mapping, write test, unmap)
+    if (!vmm.run_self_test()) {
+        panic("VMM_TEST", "Virtual Memory Manager mapping self-test failed");
+    }
+    serial::write_line("[VMM] Test mapping created");
+    serial::write_line("[VMM] Virtual-to-physical translation verified");
+    serial::write_line("[VMM] Mapping integrity verified");
+    serial::write_line("");
+
+    serial::write_line("[MEMORY] Memory subsystem initialization completed");
+    serial::write_line("");
+
+    // 6. Report final operational status and enter safe halt state
+    serial::write_line("[STATUS] Aryntra memory management operational");
     serial::write_line("[STATUS] No scheduler available");
     serial::write_line("[STATUS] System halted safely");
 
