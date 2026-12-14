@@ -11,7 +11,7 @@ Aryntra OS is an experimental, capability-oriented microkernel operating system 
 | **MS-02.1** | Boot-to-Kernel Execution | Limine BIOS boot, higher-half ELF64 entry, BootInfo contract | **Completed** (`v-M-02.1`) |
 | **MS-02.2** | UEFI Boot Validation | Dual BIOS/UEFI boot parity, OVMF validation, automated CI | **Completed** (`v-M-02.2`) |
 | **MS-02.3** | Physical & Virtual Memory Management | PMM (bitmap frame allocator), VMM (4-level paging, HHDM mappings) | **Completed** (`v-M-02.3`) |
-| **MS-02.4** | CPU Descriptors & Exception Handling | GDT, TSS, IDT, ISRs, early fault triage | Planned |
+| **MS-02.4** | CPU Descriptors & Exception Handling | GDT, TSS, IDT, ISRs, early fault triage | Completed |
 | **MS-02.5** | Hardware Timers & Interrupt Routing | LAPIC, IOAPIC, TSC calibration | Planned |
 
 ## Boot Architecture (MS-02.1 - MS-02.3)
