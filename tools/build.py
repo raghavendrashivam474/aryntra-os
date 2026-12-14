@@ -239,6 +239,9 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
         ("kernel/arch/x86_64/tss.cpp", "kernel_tss.o"),
         ("kernel/arch/x86_64/idt.cpp", "kernel_idt.o"),
         ("kernel/arch/x86_64/interrupts.cpp", "kernel_interrupts.o"),
+        ("kernel/arch/x86_64/apic/local_apic.cpp", "kernel_local_apic.o"),
+        ("kernel/arch/x86_64/apic/io_apic.cpp", "kernel_io_apic.o"),
+        ("kernel/arch/x86_64/timer/lapic_timer.cpp", "kernel_lapic_timer.o"),
         ("kernel/panic.cpp", "kernel_panic.o"),
         ("kernel/main.cpp", "kernel_main.o"),
     ]

@@ -1,14 +1,16 @@
-﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1, MS-02.3, MS-02.4)
-
+﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.1)
 #include <stddef.h>
 #include <stdint.h>
-
 #include "include/boot_info.hpp"
 #include "include/panic.hpp"
 #include "include/serial.hpp"
 #include "include/memory/physical_memory.hpp"
 #include "include/memory/virtual_memory.hpp"
 #include "include/arch/x86_64/interrupts.hpp"
+#include "include/arch/x86_64/cpu.hpp"
+#include "include/arch/x86_64/apic/local_apic.hpp"
+#include "include/arch/x86_64/apic/io_apic.hpp"
+#include "include/arch/x86_64/timer/lapic_timer.hpp"
 
 extern "C" int rust_runtime_prototype_add(int a, int b);
 
@@ -60,9 +62,7 @@ namespace {
 
 void read_cpu_vendor(char out_vendor[13]) {
     uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
-    asm volatile("cpuid"
-                 : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
-                 : "a"(0));
+    aryntra::arch::x86_64::cpu::cpuid(0, 0, eax, ebx, ecx, edx);
     memcpy(&out_vendor[0], &ebx, sizeof(ebx));
     memcpy(&out_vendor[4], &edx, sizeof(edx));
     memcpy(&out_vendor[8], &ecx, sizeof(ecx));
@@ -71,7 +71,6 @@ void read_cpu_vendor(char out_vendor[13]) {
 
 void validate_boot_info(const aryntra::boot::BootInfo& info) {
     using aryntra::kernel::panic;
-
     if (!info.handoff_received) {
         panic("BOOT_HANDOFF", "Bootloader handoff flag was not set");
     }
@@ -104,7 +103,6 @@ namespace aryntra::kernel {
     serial::write_line("         ARYNTRA OS");
     serial::write_line("================================");
     serial::write_line("");
-
     serial::write_line("[INIT] Early diagnostics initialized");
 
     // 2. Confirm kernel entry and CPU architecture state
@@ -128,13 +126,13 @@ namespace aryntra::kernel {
         serial::write_str(" ");
         serial::write_line(boot_info.bootloader_version);
     }
+
     serial::write_line("[BOOT] Boot information located");
     validate_boot_info(boot_info);
 
     serial::write_str("[BOOT] HHDM offset: ");
     serial::write_hex64(boot_info.hhdm_offset);
     serial::write_line("");
-
     serial::write_str("[BOOT] Memory map entries: ");
     serial::write_u64(boot_info.memory_map_entries);
     serial::write_str(" (Usable RAM: ");
@@ -193,7 +191,6 @@ namespace aryntra::kernel {
     if (!vmm.initialize(pmm)) {
         panic("VMM_INIT", "Virtual Memory Manager initialization failed");
     }
-
     serial::write_line("[VMM] Existing paging environment inspected");
     serial::write_line("[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)");
     serial::write_line("[VMM] HHDM information validated");
@@ -205,7 +202,7 @@ namespace aryntra::kernel {
     }
     serial::write_line("[VMM] Kernel mapping inspection passed");
 
-    // Run VMM self-tests (controlled mapping, write test, unmap)
+    // Run VMM self-tests
     if (!vmm.run_self_test()) {
         panic("VMM_TEST", "Virtual Memory Manager mapping self-test failed");
     }
@@ -213,7 +210,6 @@ namespace aryntra::kernel {
     serial::write_line("[VMM] Virtual-to-physical translation verified");
     serial::write_line("[VMM] Mapping integrity verified");
     serial::write_line("");
-
     serial::write_line("[MEMORY] Memory subsystem initialization completed");
     serial::write_line("");
 
@@ -227,18 +223,86 @@ namespace aryntra::kernel {
     serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization completed");
     serial::write_line("");
 
+    // 7. Interrupt Subsystem & Hardware Timers (MS-03.1)
+    serial::write_line("[INTERRUPTS] Hardware interrupt subsystem initialization started");
+    serial::write_line("");
+
+    // 7a. Local APIC Discovery & Initialization
+    if (!arch::x86_64::apic::LocalApic::is_supported()) {
+        panic("APIC_DETECT", "Local APIC not supported by CPU");
+    }
+    serial::write_line("[INTERRUPTS] Local APIC detected");
+
+    auto& lapic = arch::x86_64::apic::LocalApic::instance();
+    if (!lapic.initialize(vmm)) {
+        panic("APIC_INIT", "Local APIC initialization failed");
+    }
+    serial::write_str("[INTERRUPTS] Local APIC ID: ");
+    serial::write_u64(lapic.get_id());
+    serial::write_str(" (Version: ");
+    serial::write_hex64(lapic.get_version());
+    serial::write_line(")");
+    serial::write_line("[INTERRUPTS] Local APIC initialized");
+
+    // 7b. I/O APIC Discovery & Routing Configuration
+    auto& ioapic = arch::x86_64::apic::IoApic::instance();
+    if (!ioapic.initialize(vmm)) {
+        panic("IOAPIC_INIT", "I/O APIC initialization failed");
+    }
+    serial::write_str("[INTERRUPTS] I/O APIC ID: ");
+    serial::write_u64(ioapic.get_id());
+    serial::write_str(" (Max Redirection Entries: ");
+    serial::write_u64(ioapic.get_max_redirection_entries());
+    serial::write_line(")");
+    serial::write_line("[INTERRUPTS] I/O APIC discovered");
+    serial::write_line("[INTERRUPTS] IRQ routing configured");
+    serial::write_line("[INTERRUPTS] Dispatcher initialized");
+
+    // 7c. Local APIC Timer Configuration
+    auto& timer = arch::x86_64::timer::LapicTimer::instance();
+    if (!timer.initialize(lapic)) {
+        panic("TIMER_INIT", "Local APIC Timer initialization failed");
+    }
+    serial::write_line("[TIMER] Local APIC timer configured");
+    serial::write_line("[TIMER] Interrupt handler registered");
+
+    // 7d. Controlled Hardware Interrupt Enablement (sti)
+    serial::write_line("[INTERRUPTS] Enabling hardware interrupts (sti)");
+    arch::x86_64::cpu::sti();
+    serial::write_line("[INTERRUPTS] Interrupts enabled");
+    serial::write_line("");
+
+    // 7e. Observe periodic timer ticks outside ISR context
+    serial::write_line("[TIMER] Observing periodic hardware timer ticks...");
+    uint64_t last_observed_tick = 0;
+    while (timer.get_ticks() < 5) {
+        uint64_t current_ticks = timer.get_ticks();
+        if (current_ticks > last_observed_tick) {
+            last_observed_tick = current_ticks;
+            serial::write_str("[TIMER] Tick count: ");
+            serial::write_u64(last_observed_tick);
+            serial::write_line("");
+        }
+        arch::x86_64::cpu::pause();
+    }
+    serial::write_line("[TIMER] Periodic timer delivery verified");
+    serial::write_line("");
+
+    serial::write_line("[STATUS] Interrupt subsystem operational");
+    serial::write_line("[STATUS] Timer infrastructure operational");
+    serial::write_line("");
+
 #ifdef ARYNTRA_TEST_PAGE_FAULT
     serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
     volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
     *bad_ptr = 0xCAFEBABE13374242ULL;
 #endif
 
-    // 7. Report final operational status and enter safe halt state
+    // 8. Report final operational status and enter safe halt state
     serial::write_line("[STATUS] Aryntra memory management operational");
     serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
     serial::write_line("[STATUS] No scheduler available");
     serial::write_line("[STATUS] System halted safely");
-
     halt_safe();
 }
 

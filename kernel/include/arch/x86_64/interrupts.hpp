@@ -1,14 +1,14 @@
-﻿// Aryntra OS - Exception & Interrupt Subsystem Interface (MS-02.4)
-
+﻿// Aryntra OS - Exception & Hardware Interrupt Subsystem Interface (MS-02.4, MS-03.1)
 #ifndef ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
 #define ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
 
 #include <stdint.h>
+#include <stddef.h>
 #include "exception_frame.hpp"
 
 namespace aryntra::arch::x86_64 {
 
-// Exception vector definitions
+// Exception vector definitions (0-31)
 namespace ExceptionVector {
     constexpr uint8_t DIVIDE_ERROR                = 0;
     constexpr uint8_t DEBUG                       = 1;
@@ -37,15 +37,28 @@ namespace ExceptionVector {
     constexpr uint8_t SECURITY                    = 30;
 }
 
+// Hardware IRQ Callback Handler Type Contract
+using IrqHandler = void (*)(const ExceptionFrame* frame);
+
 // Subsystem initialization: orchestrates GDT, TSS, and IDT in strict dependency order
 bool initialize_descriptors();
+
+// Hardware IRQ Registration Contract
+bool register_irq_handler(uint8_t vector, IrqHandler handler);
+bool unregister_irq_handler(uint8_t vector);
+
+// Diagnostic Accounting Accessors
+uint64_t get_irq_count(uint8_t vector);
+uint64_t get_total_irq_count();
+uint64_t get_spurious_irq_count();
 
 // Retrieve human-readable name for an architectural exception vector
 const char* get_exception_name(uint64_t vector);
 
 } // namespace aryntra::arch::x86_64
 
-// Common C-ABI dispatcher invoked by interrupt_stubs.asm
+// Common C-ABI dispatchers invoked by interrupt_stubs.asm
 extern "C" [[noreturn]] void exception_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
+extern "C" void irq_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
 
 #endif // ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
