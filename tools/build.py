@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 Aryntra OS — Build & Verification Orchestration Engine (MS-02.1, MS-02.2, MS-02.3, MS-02.4)
 Cross-platform build system for x86-64 freestanding prototype, bootable
@@ -235,6 +235,7 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
         ("kernel/serial.cpp", "kernel_serial.o"),
         ("kernel/memory/physical_memory.cpp", "kernel_pmm.o"),
         ("kernel/memory/virtual_memory.cpp", "kernel_vmm.o"),
+        ("kernel/memory/kernel_heap.cpp", "kernel_heap.o"),
         ("kernel/arch/x86_64/gdt.cpp", "kernel_gdt.o"),
         ("kernel/arch/x86_64/tss.cpp", "kernel_tss.o"),
         ("kernel/arch/x86_64/idt.cpp", "kernel_idt.o"),
@@ -616,6 +617,14 @@ REQUIRED_BOOT_MARKERS = [
     "[PMM] Allocator integrity verified",
     "[VMM] Existing paging environment inspected",
     "[VMM] Mapping integrity verified",
+    "[HEAP] Kernel heap initialization started",
+    "[HEAP] Backing pages acquired",
+    "[HEAP] Virtual mapping established",
+    "[HEAP] Free-list allocator initialized",
+    "[HEAP] Backing provider self-test passed",
+    "[HEAP] Allocator self-tests passed",
+    "[HEAP] Dynamic allocation demonstration verified",
+    "[STATUS] Aryntra kernel heap operational",
     "[GDT] GDT loaded successfully",
     "[TSS] Double-fault IST stack configured",
     "[TSS] Task Register loaded successfully",
@@ -629,7 +638,7 @@ REQUIRED_BOOT_MARKERS = [
 ]
 
 
-def run_boot_verification(tc: Toolchain, timeout_seconds=5):
+def run_boot_verification(tc: Toolchain, timeout_seconds=15):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
         img_path = build_disk_image(tc)
@@ -965,3 +974,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

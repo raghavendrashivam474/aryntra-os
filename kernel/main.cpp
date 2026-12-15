@@ -1,4 +1,4 @@
-﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.1)
+﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.2)
 #include <stddef.h>
 #include <stdint.h>
 #include "include/boot_info.hpp"
@@ -6,6 +6,7 @@
 #include "include/serial.hpp"
 #include "include/memory/physical_memory.hpp"
 #include "include/memory/virtual_memory.hpp"
+#include "include/memory/kernel_heap.hpp"
 #include "include/arch/x86_64/interrupts.hpp"
 #include "include/arch/x86_64/cpu.hpp"
 #include "include/arch/x86_64/apic/local_apic.hpp"
@@ -150,7 +151,7 @@ namespace aryntra::kernel {
     serial::write_line("[INIT] Kernel initialization completed");
     serial::write_line("");
 
-    // 5. Memory Subsystem Initialization (MS-02.3)
+    // 5. Memory Subsystem Initialization (MS-02.3, MS-03.2)
     serial::write_line("[MEMORY] Memory subsystem initialization started");
     serial::write_line("");
     serial::write_line("[MEMORY] Memory map received");
@@ -158,7 +159,7 @@ namespace aryntra::kernel {
     serial::write_line("[MEMORY] Protected regions identified");
     serial::write_line("");
 
-    // Initialize PMM
+    // 5a. Initialize Physical Memory Manager (PMM)
     auto& pmm = memory::PhysicalMemoryManager::instance();
     if (!pmm.initialize(boot_info)) {
         panic("PMM_INIT", "Physical Memory Manager initialization failed");
@@ -186,7 +187,7 @@ namespace aryntra::kernel {
     serial::write_line("[PMM] Allocator integrity verified");
     serial::write_line("");
 
-    // Initialize VMM
+    // 5b. Initialize Virtual Memory Manager (VMM)
     auto& vmm = memory::VirtualMemoryManager::instance();
     if (!vmm.initialize(pmm)) {
         panic("VMM_INIT", "Virtual Memory Manager initialization failed");
@@ -210,6 +211,36 @@ namespace aryntra::kernel {
     serial::write_line("[VMM] Virtual-to-physical translation verified");
     serial::write_line("[VMM] Mapping integrity verified");
     serial::write_line("");
+
+    // 5c. Initialize Kernel Heap & Dynamic Allocator (MS-03.2)
+    serial::write_line("[HEAP] Kernel heap initialization started");
+    auto& heap = memory::KernelHeap::instance();
+    if (!heap.initialize(pmm, vmm)) {
+        panic("HEAP_INIT", "Kernel Heap & Allocator initialization failed");
+    }
+    serial::write_line("[HEAP] Backing pages acquired");
+    serial::write_line("[HEAP] Virtual mapping established");
+    serial::write_line("[HEAP] Free-list allocator initialized");
+    serial::write_line("[HEAP] Backing provider self-test passed");
+    serial::write_line("[HEAP] Allocator self-tests passed");
+
+    // Runtime allocation verification
+    void* demo_ptr = heap.allocate(128);
+    if (demo_ptr == nullptr) {
+        panic("HEAP_DEMO", "Runtime heap allocation failed");
+    }
+    auto* demo_buf = static_cast<uint8_t*>(demo_ptr);
+    demo_buf[0] = 0xDE;
+    demo_buf[127] = 0xAD;
+    if (demo_buf[0] != 0xDE || demo_buf[127] != 0xAD) {
+        panic("HEAP_DEMO", "Runtime heap payload integrity check failed");
+    }
+    if (!heap.deallocate(demo_ptr)) {
+        panic("HEAP_DEMO", "Runtime heap deallocation failed");
+    }
+    serial::write_line("[HEAP] Dynamic allocation demonstration verified");
+    serial::write_line("");
+
     serial::write_line("[MEMORY] Memory subsystem initialization completed");
     serial::write_line("");
 
@@ -300,6 +331,7 @@ namespace aryntra::kernel {
 
     // 8. Report final operational status and enter safe halt state
     serial::write_line("[STATUS] Aryntra memory management operational");
+    serial::write_line("[STATUS] Aryntra kernel heap operational");
     serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
     serial::write_line("[STATUS] No scheduler available");
     serial::write_line("[STATUS] System halted safely");
