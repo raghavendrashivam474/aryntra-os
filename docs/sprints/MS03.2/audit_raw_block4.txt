@@ -1,0 +1,612 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261215141511
+Username: DEVIL007\ragha
+RunAs User: DEVIL007\ragha
+Configuration Name: 
+Machine: DEVIL007 (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\ragha\AppData\Local\Programs\Microsoft VS Code\c1c08d4bc3\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 22020
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+========== STEP 1: PMM::initialize (lines 85-190) ==========
+  85: bool PhysicalMemoryManager::initialize(const boot::BootInfo& boot_info) {
+  86:     if (!boot_info.memory_map_present || boot_info.memory_map == nullptr || boot_info.memory_map_entries == 0) {
+  87:         return false;
+  88:     }
+  89:     if (!boot_info.hhdm_present || boot_info.hhdm_offset == 0) {
+  90:         return false;
+  91:     }
+  92:
+  93:     m_hhdm_offset = boot_info.hhdm_offset;
+  94:
+  95:     // 1. Find the highest physical address to determine total frames
+  96:     uint64_t highest_address = 0;
+  97:     for (uint64_t i = 0; i < boot_info.memory_map_entries; ++i) {
+  98:         const auto& region = boot_info.memory_map[i];
+  99:         if (region.length > 0) {
+ 100:             uint64_t top = region.base + region.length;
+ 101:             if (top > highest_address) {
+ 102:                 highest_address = top;
+ 103:             }
+ 104:         }
+ 105:     }
+ 106:
+ 107:     if (highest_address == 0) {
+ 108:         return false;
+ 109:     }
+ 110:
+ 111:     m_total_frames = align_up(highest_address, PAGE_SIZE) / PAGE_SIZE;
+ 112:     uint64_t bitmap_size_bytes = align_up((m_total_frames + 7) / 8, PAGE_SIZE);
+ 113:
+ 114:     // 2. Find a usable memory region with enough capacity to store the bitmap
+ 115:     uint64_t bitmap_phys_addr = 0;
+ 116:     bool found_bitmap_location = false;
+ 117:
+ 118:     for (uint64_t i = 0; i < boot_info.memory_map_entries; ++i) {
+ 119:         const auto& region = boot_info.memory_map[i];
+ 120:         if (region.type == boot::MemoryType::Usable && region.length >= bitmap_size_bytes) {
+ 121:             bitmap_phys_addr = region.base;
+ 122:             found_bitmap_location = true;
+ 123:             break;
+ 124:         }
+ 125:     }
+ 126:
+ 127:     if (!found_bitmap_location || bitmap_phys_addr == 0) {
+ 128:         return false;
+ 129:     }
+ 130:
+ 131:     m_bitmap = static_cast<uint8_t*>(phys_to_virt(bitmap_phys_addr));
+ 132:     if (m_bitmap == nullptr) {
+ 133:         return false;
+ 134:     }
+ 135:
+ 136:     // 3. Mark all frames as allocated (1 = unavailable/allocated by default)
+ 137:     uint64_t bitmap_total_bytes = (m_total_frames + 7) / 8;
+ 138:     for (uint64_t i = 0; i < bitmap_total_bytes; ++i) {
+ 139:         m_bitmap[i] = 0xFF;
+ 140:     }
+ 141:
+ 142:     m_allocated_frames = m_total_frames;
+ 143:     m_free_frames = 0;
+ 144:     m_usable_frames = 0;
+ 145:
+ 146:     // 4. Mark all Usable memory regions as free (0 = free)
+ 147:     for (uint64_t i = 0; i < boot_info.memory_map_entries; ++i) {
+ 148:         const auto& region = boot_info.memory_map[i];
+ 149:         if (region.type == boot::MemoryType::Usable) {
+ 150:             uint64_t frames = region.length / PAGE_SIZE;
+ 151:             m_usable_frames += frames;
+ 152:             mark_region_free(region.base, region.length);
+ 153:         }
+ 154:     }
+ 155:
+ 156:     // 5. Protect the first physical page (0x0 - 0x1000) for real-mode IVT/BIOS integrity
+ 157:     mark_region_allocated(0x0, PAGE_SIZE);
+ 158:
+ 159:     // 6. Protect the PMM bitmap metadata itself
+ 160:     mark_region_allocated(bitmap_phys_addr, bitmap_size_bytes);
+ 161:
+ 162:     // 7. Protect kernel binary segments
+ 163:     uint64_t kernel_virt_start = reinterpret_cast<uint64_t>(__kernel_start);
+ 164:     uint64_t kernel_virt_end = reinterpret_cast<uint64_t>(__kernel_end);
+ 165:     if (kernel_virt_end > kernel_virt_start) {
+ 166:         // Kernel virtual base is 0xFFFFFFFF80000000, physical mapping typically starts around 0x100000 or from Limine load
+ 167:         // Limine marks kernel memory with KernelAndModules type, but we explicitly ensure ELF bounds are protected
+ 168:         for (uint64_t i = 0; i < boot_info.memory_map_entries; ++i) {
+ 169:             const auto& region = boot_info.memory_map[i];
+ 170:             if (region.type == boot::MemoryType::KernelAndModules) {
+ 171:                 mark_region_allocated(region.base, region.length);
+ 172:             }
+ 173:         }
+ 174:     }
+ 175:
+ 176:     // 8. Protect active kernel boot stack
+ 177:     if (boot_info.kernel_stack_top > 0) {
+ 178:         // 16 KiB boot stack
+ 179:         uint64_t stack_base = boot_info.kernel_stack_top > 0x4000 ? (boot_info.kernel_stack_top - 0x4000) : 0;
+ 180:         // If stack is mapped in higher-half direct map, translate to phys
+ 181:         if (stack_base >= m_hhdm_offset) {
+ 182:             mark_region_allocated(stack_base - m_hhdm_offset, 0x4000);
+ 183:         }
+ 184:     }
+ 185:
+ 186:     m_last_search_frame = 0;
+ 187:     m_initialized = true;
+ 188:     return true;
+ 189: }
+ 190:
+
+========== STEP 2a: VMM::initialize (lines 24-40) ==========
+  24: bool VirtualMemoryManager::initialize(PhysicalMemoryManager& pmm) {
+  25:     m_pmm = &pmm;
+  26:     m_pml4_phys = get_active_cr3() & ~0xFFFULL;
+  27:
+  28:     if (m_pml4_phys == 0) {
+  29:         return false;
+  30:     }
+  31:
+  32:     m_pml4_virt = get_table_ptr(m_pml4_phys);
+  33:     if (m_pml4_virt == nullptr) {
+  34:         return false;
+  35:     }
+  36:
+  37:     m_initialized = true;
+  38:     return true;
+  39: }
+  40:
+
+========== STEP 2b: VMM::translate (probe semantics) (lines 41-89) ==========
+  41: bool VirtualMemoryManager::translate(uint64_t virtual_address, uint64_t& physical_address) const {
+  42:     if (!m_initialized || !is_canonical(virtual_address)) {
+  43:         return false;
+  44:     }
+  45:
+  46:     uint64_t pml4_i = pml4_index(virtual_address);
+  47:     uint64_t pml4e = m_pml4_virt[pml4_i];
+  48:     if (!(pml4e & PageFlags::PRESENT)) {
+  49:         return false;
+  50:     }
+  51:
+  52:     uint64_t* pdpt = get_table_ptr(pml4e);
+  53:     if (pdpt == nullptr) return false;
+  54:     uint64_t pdpt_i = pdpt_index(virtual_address);
+  55:     uint64_t pdpte = pdpt[pdpt_i];
+  56:     if (!(pdpte & PageFlags::PRESENT)) {
+  57:         return false;
+  58:     }
+  59:     // 1 GiB huge page check
+  60:     if (pdpte & PageFlags::HUGE_PAGE) {
+  61:         physical_address = (pdpte & ~0x3FFFFFFFULL) + (virtual_address & 0x3FFFFFFFULL);
+  62:         return true;
+  63:     }
+  64:
+  65:     uint64_t* pd = get_table_ptr(pdpte);
+  66:     if (pd == nullptr) return false;
+  67:     uint64_t pd_i = pd_index(virtual_address);
+  68:     uint64_t pde = pd[pd_i];
+  69:     if (!(pde & PageFlags::PRESENT)) {
+  70:         return false;
+  71:     }
+  72:     // 2 MiB huge page check
+  73:     if (pde & PageFlags::HUGE_PAGE) {
+  74:         physical_address = (pde & ~0x1FFFFFULL) + (virtual_address & 0x1FFFFFULL);
+  75:         return true;
+  76:     }
+  77:
+  78:     uint64_t* pt = get_table_ptr(pde);
+  79:     if (pt == nullptr) return false;
+  80:     uint64_t pt_i = pt_index(virtual_address);
+  81:     uint64_t pte = pt[pt_i];
+  82:     if (!(pte & PageFlags::PRESENT)) {
+  83:         return false;
+  84:     }
+  85:
+  86:     physical_address = (pte & ~PAGE_MASK) + (virtual_address & PAGE_MASK);
+  87:     return true;
+  88: }
+  89:
+
+========== STEP 2c: VMM::run_self_test (mapping site) (lines 194-254) ==========
+ 194: bool VirtualMemoryManager::run_self_test() {
+ 195:     if (!m_initialized) return false;
+ 196:
+ 197:     // Allocate a fresh frame from PMM
+ 198:     uint64_t test_phys = 0;
+ 199:     if (!m_pmm->allocate_frame(test_phys)) return false;
+ 200:
+ 201:     // Use a dedicated higher-half test address unlikely to collide (e.g. 0xFFFF900000000000)
+ 202:     uint64_t test_vaddr = 0xFFFF900000000000ULL;
+ 203:
+ 204:     // Ensure it is not currently mapped
+ 205:     uint64_t existing_phys = 0;
+ 206:     if (translate(test_vaddr, existing_phys)) {
+ 207:         m_pmm->release_frame(test_phys);
+ 208:         return false;
+ 209:     }
+ 210:
+ 211:     // Map test page as PRESENT | WRITABLE
+ 212:     if (!map_page(test_vaddr, test_phys, PageFlags::WRITABLE)) {
+ 213:         m_pmm->release_frame(test_phys);
+ 214:         return false;
+ 215:     }
+ 216:
+ 217:     // Verify virtual translation matches physical frame
+ 218:     uint64_t translated_phys = 0;
+ 219:     if (!translate(test_vaddr, translated_phys) || translated_phys != test_phys) {
+ 220:         unmap_page(test_vaddr);
+ 221:         m_pmm->release_frame(test_phys);
+ 222:         return false;
+ 223:     }
+ 224:
+ 225:     // Read/Write test: write pattern via virtual pointer and verify
+ 226:     volatile uint64_t* ptr = reinterpret_cast<volatile uint64_t*>(test_vaddr);
+ 227:     *ptr = 0x55AA55AA12345678ULL;
+ 228:     if (*ptr != 0x55AA55AA12345678ULL) {
+ 229:         unmap_page(test_vaddr);
+ 230:         m_pmm->release_frame(test_phys);
+ 231:         return false;
+ 232:     }
+ 233:
+ 234:     // Unmap the test page
+ 235:     if (!unmap_page(test_vaddr)) {
+ 236:         m_pmm->release_frame(test_phys);
+ 237:         return false;
+ 238:     }
+ 239:
+ 240:     // Verify translation now fails after unmap
+ 241:     if (translate(test_vaddr, translated_phys)) {
+ 242:         m_pmm->release_frame(test_phys);
+ 243:         return false;
+ 244:     }
+ 245:
+ 246:     // Free the test physical frame
+ 247:     if (!m_pmm->release_frame(test_phys)) {
+ 248:         return false;
+ 249:     }
+ 250:
+ 251:     return true;
+ 252: }
+ 253:
+ 254: } // namespace aryntra::memory
+
+========== STEP 3: PMM/VMM Consumer Call-Site Map ==========
+boot\handoff.cpp:20: static volatile struct limine_hhdm_request hhdm_req = {
+boot\handoff.cpp:21: .id = LIMINE_HHDM_REQUEST,
+boot\handoff.cpp:86: if (hhdm_req.response != nullptr) {
+boot\handoff.cpp:87: info.hhdm_present = true;
+boot\handoff.cpp:88: info.hhdm_offset = hhdm_req.response->offset;
+boot\handoff.cpp:90: info.hhdm_present = false;
+boot\handoff.cpp:91: info.hhdm_offset = 0;
+boot\limine.h:152: /* HHDM */
+boot\limine.h:154: #define LIMINE_HHDM_REQUEST { LIMINE_COMMON_MAGIC, 0x48dcf1cb8ad2b852, 0x63984e959a98244b }
+boot\limine.h:156: struct limine_hhdm_response {
+boot\limine.h:161: struct limine_hhdm_request {
+boot\limine.h:164: LIMINE_PTR(struct limine_hhdm_response *) response;
+kernel\arch\x86_64\apic\io_apic.cpp:72: if (!vmm.translate(m_virt_base, existing_phys)) {
+kernel\arch\x86_64\apic\io_apic.cpp:73: if (!vmm.map_page(m_virt_base, m_phys_base, memory::PageFlags::WRITABLE | memory::PageFlags::NO_CACHE)) {
+kernel\arch\x86_64\apic\local_apic.cpp:80: if (!vmm.translate(m_virt_base, existing_phys)) {
+kernel\arch\x86_64\apic\local_apic.cpp:81: if (!vmm.map_page(m_virt_base, m_phys_base, memory::PageFlags::WRITABLE | memory::PageFlags::NO_CACHE)) {
+kernel\include\memory\physical_memory.hpp:19: bool allocate_frame(uint64_t& physical_address);
+kernel\include\memory\physical_memory.hpp:20: bool release_frame(uint64_t physical_address);
+kernel\include\memory\physical_memory.hpp:27: uint64_t hhdm_offset() const { return m_hhdm_offset; }
+kernel\include\memory\physical_memory.hpp:28: void* phys_to_virt(uint64_t physical_address) const;
+kernel\include\memory\physical_memory.hpp:29: uint64_t virt_to_phys(const void* virtual_address) const;
+kernel\include\memory\physical_memory.hpp:49: uint64_t m_hhdm_offset{0};
+kernel\include\memory\virtual_memory.hpp:19: bool translate(uint64_t virtual_address, uint64_t& physical_address) const;
+kernel\include\memory\virtual_memory.hpp:21: bool map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags);
+kernel\include\memory\virtual_memory.hpp:22: bool unmap_page(uint64_t virtual_address);
+kernel\include\boot_info.hpp:37: bool hhdm_present;
+kernel\include\boot_info.hpp:38: uint64_t hhdm_offset;
+kernel\memory\physical_memory.cpp:72: void* PhysicalMemoryManager::phys_to_virt(uint64_t physical_address) const {
+kernel\memory\physical_memory.cpp:73: if (m_hhdm_offset == 0) return nullptr;
+kernel\memory\physical_memory.cpp:74: return reinterpret_cast<void*>(m_hhdm_offset + physical_address);
+kernel\memory\physical_memory.cpp:77: uint64_t PhysicalMemoryManager::virt_to_phys(const void* virtual_address) const {
+kernel\memory\physical_memory.cpp:79: if (vaddr >= m_hhdm_offset) {
+kernel\memory\physical_memory.cpp:80: return vaddr - m_hhdm_offset;
+kernel\memory\physical_memory.cpp:89: if (!boot_info.hhdm_present || boot_info.hhdm_offset == 0) {
+kernel\memory\physical_memory.cpp:93: m_hhdm_offset = boot_info.hhdm_offset;
+kernel\memory\physical_memory.cpp:131: m_bitmap = static_cast<uint8_t*>(phys_to_virt(bitmap_phys_addr));
+kernel\memory\physical_memory.cpp:181: if (stack_base >= m_hhdm_offset) {
+kernel\memory\physical_memory.cpp:182: mark_region_allocated(stack_base - m_hhdm_offset, 0x4000);
+kernel\memory\physical_memory.cpp:191: bool PhysicalMemoryManager::allocate_frame(uint64_t& physical_address) {
+kernel\memory\physical_memory.cpp:212: bool PhysicalMemoryManager::release_frame(uint64_t physical_address) {
+kernel\memory\physical_memory.cpp:260: if (!allocate_frame(frame1)) return false;
+kernel\memory\physical_memory.cpp:266: if (!allocate_frame(frame2)) return false;
+kernel\memory\physical_memory.cpp:270: if (!release_frame(frame1)) return false;
+kernel\memory\physical_memory.cpp:271: if (!release_frame(frame2)) return false;
+kernel\memory\physical_memory.cpp:274: if (release_frame(frame1)) return false;
+kernel\memory\physical_memory.cpp:277: if (release_frame(frame1 + 1)) return false;
+kernel\memory\virtual_memory.cpp:21: return static_cast<uint64_t*>(m_pmm->phys_to_virt(phys_addr & ~PAGE_MASK));
+kernel\memory\virtual_memory.cpp:41: bool VirtualMemoryManager::translate(uint64_t virtual_address, uint64_t& physical_address) const {
+kernel\memory\virtual_memory.cpp:90: bool VirtualMemoryManager::map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags) {
+kernel\memory\virtual_memory.cpp:102: if (!m_pmm->allocate_frame(new_table_phys)) return false;
+kernel\memory\virtual_memory.cpp:120: if (!m_pmm->allocate_frame(new_table_phys)) return false;
+kernel\memory\virtual_memory.cpp:139: if (!m_pmm->allocate_frame(new_table_phys)) return false;
+kernel\memory\virtual_memory.cpp:163: bool VirtualMemoryManager::unmap_page(uint64_t virtual_address) {
+kernel\memory\virtual_memory.cpp:199: if (!m_pmm->allocate_frame(test_phys)) return false;
+kernel\memory\virtual_memory.cpp:206: if (translate(test_vaddr, existing_phys)) {
+kernel\memory\virtual_memory.cpp:207: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:212: if (!map_page(test_vaddr, test_phys, PageFlags::WRITABLE)) {
+kernel\memory\virtual_memory.cpp:213: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:219: if (!translate(test_vaddr, translated_phys) || translated_phys != test_phys) {
+kernel\memory\virtual_memory.cpp:220: unmap_page(test_vaddr);
+kernel\memory\virtual_memory.cpp:221: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:229: unmap_page(test_vaddr);
+kernel\memory\virtual_memory.cpp:230: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:235: if (!unmap_page(test_vaddr)) {
+kernel\memory\virtual_memory.cpp:236: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:241: if (translate(test_vaddr, translated_phys)) {
+kernel\memory\virtual_memory.cpp:242: m_pmm->release_frame(test_phys);
+kernel\memory\virtual_memory.cpp:247: if (!m_pmm->release_frame(test_phys)) {
+kernel\main.cpp:83: if (!info.hhdm_present || info.hhdm_offset == 0) {
+kernel\main.cpp:84: panic("BOOT_HHDM", "Higher-Half Direct Map (HHDM) response missing");
+kernel\main.cpp:133: serial::write_str("[BOOT] HHDM offset: ");
+kernel\main.cpp:134: serial::write_hex64(boot_info.hhdm_offset);
+kernel\main.cpp:196: serial::write_line("[VMM] HHDM information validated");
+kernel\main.cpp:200: if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+
+========== STEP 4: Hardcoded 0xFFFF Virtual Address Literals ==========
+kernel\arch\x86_64\apic\io_apic.cpp:48: uint32_t low = static_cast<uint32_t>(entry & 0xFFFFFFFF);
+kernel\arch\x86_64\apic\io_apic.cpp:49: uint32_t high = static_cast<uint32_t>((entry >> 32) & 0xFFFFFFFF);
+kernel\arch\x86_64\gdt.cpp:79: //   Base 63:32  = (tss_base >> 32) & 0xFFFFFFFF
+kernel\arch\x86_64\gdt.cpp:86: uint64_t base_high = (tss_base >> 32) & 0xFFFFFFFFULL;
+kernel\arch\x86_64\idt.cpp:41: gate.offset_high = static_cast<uint32_t>((handler_addr >> 32) & 0xFFFFFFFF);
+kernel\include\arch\x86_64\apic\apic_registers.hpp:16: constexpr uint64_t LAPIC_DEFAULT_VADDR       = 0xFFFFFF7000000000ULL;
+kernel\include\arch\x86_64\apic\apic_registers.hpp:17: constexpr uint64_t IOAPIC_DEFAULT_VADDR      = 0xFFFFFF7000001000ULL;
+kernel\include\arch\x86_64\cpu.hpp:56: uint32_t low = static_cast<uint32_t>(value & 0xFFFFFFFF);
+kernel\include\arch\x86_64\cpu.hpp:57: uint32_t high = static_cast<uint32_t>((value >> 32) & 0xFFFFFFFF);
+kernel\memory\physical_memory.cpp:166: // Kernel virtual base is 0xFFFFFFFF80000000, physical mapping typically starts around 0x100000 or from Limine load
+kernel\memory\virtual_memory.cpp:201: // Use a dedicated higher-half test address unlikely to collide (e.g. 0xFFFF900000000000)
+kernel\memory\virtual_memory.cpp:202: uint64_t test_vaddr = 0xFFFF900000000000ULL;
+kernel\main.cpp:200: if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+kernel\main.cpp:296: serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
+kernel\main.cpp:297: volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
+
+========== STEP 5: cpu.hpp (interrupt control primitives) ==========
+// Aryntra OS - Low-Level x86-64 CPU Primitives & Control Instructions (MS-03.1)
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+#include <stdint.h>
+
+namespace aryntra::arch::x86_64::cpu {
+
+// --- Port I/O Primitives ---
+
+inline void outb(uint16_t port, uint8_t val) {
+    asm volatile("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint8_t inb(uint16_t port) {
+    uint8_t ret;
+    asm volatile("inb %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outw(uint16_t port, uint16_t val) {
+    asm volatile("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint16_t inw(uint16_t port) {
+    uint16_t ret;
+    asm volatile("inw %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outl(uint16_t port, uint32_t val) {
+    asm volatile("outl %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint32_t inl(uint16_t port) {
+    uint32_t ret;
+    asm volatile("inl %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void io_wait() {
+    // Port 0x80 is historically unused and safe for a ~1 microsecond I/O delay
+    outb(0x80, 0x00);
+}
+
+// --- Model Specific Register (MSR) Primitives ---
+
+inline uint64_t rdmsr(uint32_t msr) {
+    uint32_t low = 0;
+    uint32_t high = 0;
+    asm volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return (static_cast<uint64_t>(high) << 32) | static_cast<uint64_t>(low);
+}
+
+inline void wrmsr(uint32_t msr, uint64_t value) {
+    uint32_t low = static_cast<uint32_t>(value & 0xFFFFFFFF);
+    uint32_t high = static_cast<uint32_t>((value >> 32) & 0xFFFFFFFF);
+    asm volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr));
+}
+
+// --- CPUID Primitive ---
+
+inline void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t& eax, uint32_t& ebx, uint32_t& ecx, uint32_t& edx) {
+    asm volatile("cpuid"
+                 : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                 : "a"(leaf), "c"(subleaf));
+}
+
+// --- Processor State & Interrupt Control Primitives ---
+
+inline void cli() {
+    asm volatile("cli" : : : "memory");
+}
+
+inline void sti() {
+    asm volatile("sti" : : : "memory");
+}
+
+inline void hlt() {
+    asm volatile("hlt" : : : "memory");
+}
+
+inline void pause() {
+    asm volatile("pause" : : : "memory");
+}
+
+inline uint64_t read_rflags() {
+    uint64_t rflags;
+    asm volatile("pushfq; popq %0" : "=r"(rflags) : : "memory");
+    return rflags;
+}
+
+inline bool are_interrupts_enabled() {
+    return (read_rflags() & (1ULL << 9)) != 0; // Bit 9 = IF (Interrupt Flag)
+}
+
+} // namespace aryntra::arch::x86_64::cpu
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+========== STEP 6: Documentation Tree ==========
+docs\.gitkeep
+docs\architecture\OVERVIEW.md
+docs\decisions\ADR-0001-TOOLCHAIN-AND-BUILD-STRATEGY.md
+docs\decisions\ADR-0002-BOOTLOADER-AND-BOOT-PROTOCOL.md
+docs\decisions\ADR-0003-INTERRUPT-VECTOR-ALLOCATION-AND-DISPATCH.md
+docs\decisions\ADR_TEMPLATE.md
+docs\governance\DEVELOPMENT_WORKFLOW.md
+docs\governance\ENGINEERING_RULES.md
+docs\governance\SPRINT_LIFECYCLE.md
+docs\sprints\M00\post_completion_report.md
+docs\sprints\M00\sprint_completion_report.md
+docs\sprints\M01\known_limitations.md
+docs\sprints\M01\post_completion_report.md
+docs\sprints\M01\sprint_completion_report.md
+docs\sprints\M01\technical_decisions.md
+docs\sprints\M01\verification_report.md
+docs\sprints\MS02.1\known_limitations.md
+docs\sprints\MS02.1\post_completion_report.md
+docs\sprints\MS02.1\sprint_completion_report.md
+docs\sprints\MS02.1\technical_decisions.md
+docs\sprints\MS02.1\verification_report.md
+docs\sprints\MS02.2\known_limitations.md
+docs\sprints\MS02.2\post_completion_report.md
+docs\sprints\MS02.2\sprint_completion_report.md
+docs\sprints\MS02.2\technical_decisions.md
+docs\sprints\MS02.2\verification_report.md
+docs\sprints\MS02.3\investigation_report.md
+docs\sprints\MS02.3\known_limitations.md
+docs\sprints\MS02.3\post_completion_report.md
+docs\sprints\MS02.3\sprint_completion_report.md
+docs\sprints\MS02.3\technical_decisions.md
+docs\sprints\MS02.3\verification_report.md
+docs\sprints\MS02.4\investigation_report.md
+docs\sprints\MS02.4\known_limitations.md
+docs\sprints\MS02.4\post_completion_report.md
+docs\sprints\MS02.4\sprint_completion_report.md
+docs\sprints\MS02.4\technical_decisions.md
+docs\sprints\MS02.4\verification_report.md
+docs\sprints\MS03.1\investigation_report.md
+docs\sprints\MS03.1\known_limitations.md
+docs\sprints\MS03.1\post_completion_report.md
+docs\sprints\MS03.1\sprint_brief.md
+docs\sprints\MS03.1\sprint_completion_report.md
+docs\sprints\MS03.1\technical_decisions.md
+docs\sprints\MS03.1\verification_report.md
+docs\sprints\MS03.2\audit_raw_block2.txt
+docs\sprints\MS03.2\audit_raw_block3.txt
+docs\sprints\MS03.2\audit_raw_block4.txt
+docs\sprints\MS03.2\investigation_report.md
+docs\sprints\MS03.2\known_limitations.md
+docs\sprints\MS03.2\post_completion_report.md
+docs\sprints\MS03.2\sprint_brief.md
+docs\sprints\MS03.2\technical_decisions.md
+docs\sprints\MS03.2\verification_report.md
+
+========== STEP 7: build.py Target Surface ==========
+build.py:5: kernel, FAT16 disk image packaging, automated QEMU execution/verification,
+build.py:34: "limine-bios.sys": "b94bd7ae8a7faf58c7c9ba727b7becfe2f5161b2c5b60096e98853aa263f5150",
+build.py:36: "limine-bios-hdd.h": "2b58563f9f274b5abc49637f3e70d798fbe4dd03ec5974fa2733a33e320ca2b0",
+build.py:43: def __init__(self, verbose=False):
+build.py:52: self.qemu = self._find_qemu()
+build.py:54: def _find_tool(self, candidates):
+build.py:62: def _find_optional_tool(self, candidates):
+build.py:69: def _find_qemu(self):
+build.py:70: env_qemu = os.environ.get("ARYNTRA_QEMU")
+build.py:71: if env_qemu and Path(env_qemu).is_file():
+build.py:72: return env_qemu
+build.py:73: for name in ["qemu-system-x86_64", "qemu-system-x86_64.exe"]:
+build.py:78: for default_dir in [Path(r"C:\Program Files\qemu"), Path(r"C:\qemu")]:
+build.py:79: p = default_dir / "qemu-system-x86_64.exe"
+build.py:82: return "qemu-system-x86_64"
+build.py:84: def run_cmd(self, cmd, desc="Command", capture_output=True):
+build.py:106: def build_clean():
+build.py:121: def build_asm_prototype(tc: Toolchain):
+build.py:132: def build_cpp_prototype(tc: Toolchain):
+build.py:159: def build_rust_runtime(tc: Toolchain):
+build.py:185: def build_link_prototype(tc: Toolchain):
+build.py:216: def build_kernel_objects(tc: Toolchain, extra_defines=None):
+build.py:282: def build_kernel_elf(tc: Toolchain, out_name="aryntra_kernel.elf", extra_defines=None):
+build.py:305: def ensure_limine_assets(tc: Toolchain):
+build.py:345: def build_disk_image(tc: Toolchain, kernel_elf_name="aryntra_kernel.elf", img_name="aryntra_os.img"):
+build.py:354: bios_sys_bytes = (CACHE_DIR / "limine-bios.sys").read_bytes()
+build.py:362: ("limine-bios.sys", bios_sys_bytes),
+build.py:364: ("boot/limine-bios.sys", bios_sys_bytes),
+build.py:366: ("boot/limine/limine-bios.sys", bios_sys_bytes),
+build.py:425: def compute_short_name(long_name, index=1):
+build.py:434: def lfn_checksum(short_name_11bytes):
+build.py:440: def make_lfn_entries(long_name, short_name_11bytes):
+build.py:465: def make_short_entry(short_name_11bytes, attr, first_cluster, file_size):
+build.py:474: def get_or_create_dir(dir_path):
+build.py:505: def add_to_root(lfn_list, short_name, attr, cluster, size):
+build.py:510: def add_to_dir(dinfo, lfn_list, short_name, attr, cluster, size):
+build.py:560: # 5. Run Limine BIOS installation
+build.py:561: print(f"[*] Installing Limine BIOS boot stage: {installer.name} bios-install {img_path.name}...")
+build.py:562: tc.run_cmd([str(installer), "bios-install", str(img_path)], "Limine bios-install")
+build.py:569: def verify_artifacts(tc: Toolchain):
+build.py:632: def run_boot_verification(tc: Toolchain, timeout_seconds=5):
+build.py:641: print(f"[*] Executing automated boot verification in QEMU ({tc.qemu})...")
+build.py:642: qemu_cmd = [
+build.py:643: tc.qemu,
+build.py:653: proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+build.py:661: print("[-] Verification FAILED: QEMU did not produce serial.log output!", file=sys.stderr)
+build.py:682: # MS-02.2: UEFI (OVMF) firmware discovery and boot verification
+build.py:684: def find_ovmf_firmware(tc: Toolchain):
+build.py:685: env_code = os.environ.get("ARYNTRA_OVMF_CODE")
+build.py:686: env_vars = os.environ.get("ARYNTRA_OVMF_VARS")
+build.py:689: print("[-] ERROR: ARYNTRA_OVMF_CODE and ARYNTRA_OVMF_VARS must be set together.", file=sys.stderr)
+build.py:693: print(f"[*] OVMF firmware code (environment override): {code_fd}")
+build.py:694: print(f"[*] OVMF variable-store template (environment override): {vars_fd}")
+build.py:696: print(f"[-] ERROR: OVMF firmware override not found: {code_fd} / {vars_fd}", file=sys.stderr)
+build.py:700: qemu_dirs = [Path(tc.qemu).resolve().parent, Path(r"C:\Program Files\qemu")]
+build.py:701: for qemu_dir in qemu_dirs:
+build.py:702: share = qemu_dir / "share"
+build.py:705: (share / "OVMF_CODE.fd", share / "OVMF_VARS.fd"),
+build.py:709: (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+build.py:710: (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
+build.py:711: (Path("/usr/share/ovmf/OVMF_CODE_4M.fd"), Path("/usr/share/ovmf/OVMF_VARS_4M.fd")),
+build.py:712: (Path("/usr/share/ovmf/OVMF_CODE.fd"), Path("/usr/share/ovmf/OVMF_VARS.fd")),
+build.py:713: (Path("/usr/share/qemu/OVMF_CODE.fd"), Path("/usr/share/qemu/OVMF_VARS.fd")),
+build.py:718: print(f"[*] OVMF firmware code: {code_fd}")
+build.py:719: print(f"[*] OVMF variable-store template: {vars_fd}")
+build.py:721: print("[-] ERROR: UEFI verification requested but no OVMF/EDK2 x86_64 firmware was found on this host.", file=sys.stderr)
+build.py:727: def run_uefi_verification(tc: Toolchain, timeout_seconds=120):
+build.py:734: code_fd, vars_fd = find_ovmf_firmware(tc)
+build.py:735: vars_copy = BUILD_DIR / "ovmf_vars.fd"
+build.py:740: print(f"[*] Executing automated UEFI boot verification in QEMU ({tc.qemu}) with OVMF...")
+build.py:741: qemu_cmd = [
+build.py:742: tc.qemu,
+build.py:754: proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+build.py:756: print(f"[-] ERROR: Failed to launch QEMU for UEFI verification: {exc}", file=sys.stderr)
+build.py:769: qemu_self_exit = proc.poll() is not None
+build.py:770: if not qemu_self_exit:
+build.py:774: print("[-] FAILED (firmware): QEMU produced no serial output under UEFI.", file=sys.stderr)
+build.py:778: print("      CAPTURED SERIAL OUTPUT (UEFI / OVMF)")
+build.py:798: def run_exception_verification(tc: Toolchain, timeout_seconds=5):
+build.py:809: # 3. Run QEMU with serial capture
+build.py:814: print(f"[*] Booting controlled exception test image in QEMU ({tc.qemu})...")
+build.py:815: qemu_cmd = [
+build.py:816: tc.qemu,
+build.py:826: proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+build.py:869: def run_qemu_uefi_interactive(tc: Toolchain):
+build.py:873: code_fd, vars_fd = find_ovmf_firmware(tc)
+build.py:874: vars_copy = BUILD_DIR / "ovmf_vars.fd"
+build.py:876: print("[*] Launching interactive QEMU session with OVMF (UEFI) firmware...")
+build.py:878: tc.qemu,
+build.py:889: def run_qemu_interactive(tc: Toolchain, debug=False):
+build.py:895: tc.qemu,
+build.py:903: print("[*] Launching QEMU in DEBUG mode (GDB server listening on tcp::1234, CPU halted at entry)...")
+build.py:906: print("[*] Launching interactive QEMU session...")
+build.py:911: def main():
+build.py:947: run_qemu_uefi_interactive(tc)
+build.py:949: run_qemu_interactive(tc, debug=False)
+build.py:951: run_qemu_interactive(tc, debug=True)
+**********************
+Windows PowerShell transcript end
+End time: 20261215141512
+**********************
