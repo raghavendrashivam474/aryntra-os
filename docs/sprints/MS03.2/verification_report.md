@@ -59,6 +59,8 @@ Verification was performed through deterministic in-kernel unit/stress tests, se
 * Command: `python tools/build.py`
 * Result: **PASSED** (45/45 serial markers verified).
 * Log excerpt:
+
+```text
 [VMM] Mapping integrity verified
 [HEAP] Kernel heap initialization started
 [HEAP] Backing pages acquired
@@ -70,8 +72,7 @@ Verification was performed through deterministic in-kernel unit/stress tests, se
 [MEMORY] Memory subsystem initialization completed
 ...
 [STATUS] Aryntra kernel heap operational
-
-text
+```
 
 
 ### 3.2 UEFI Boot Verification (OVMF)
