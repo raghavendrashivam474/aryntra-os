@@ -1,0 +1,710 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261215140852
+Username: DEVIL007\ragha
+RunAs User: DEVIL007\ragha
+Configuration Name: 
+Machine: DEVIL007 (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\ragha\AppData\Local\Programs\Microsoft VS Code\c1c08d4bc3\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 22020
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+========== STEP 1: memory_types.hpp ==========
+--- BEGIN FILE: C:\Users\ragha\Projects\aryntra-os\kernel\include\memory\memory_types.hpp ---
+   1: // Aryntra OS - Memory Subsystem Common Types and Constants (MS-02.3)
+   2:
+   3: #ifndef ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+   4: #define ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+   5:
+   6: #include <stdint.h>
+   7: #include <stddef.h>
+   8:
+   9: namespace aryntra::memory {
+  10:
+  11: constexpr uint64_t PAGE_SIZE = 4096;
+  12: constexpr uint64_t PAGE_MASK = PAGE_SIZE - 1;
+  13:
+  14: constexpr inline uint64_t align_down(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+  15:     return addr & ~(alignment - 1);
+  16: }
+  17:
+  18: constexpr inline uint64_t align_up(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+  19:     return (addr + alignment - 1) & ~(alignment - 1);
+  20: }
+  21:
+  22: constexpr inline bool is_aligned(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+  23:     return (addr & (alignment - 1)) == 0;
+  24: }
+  25:
+  26: struct MemoryStats {
+  27:     uint64_t total_frames;
+  28:     uint64_t usable_frames;
+  29:     uint64_t allocated_frames;
+  30:     uint64_t free_frames;
+  31:     uint64_t reserved_frames;
+  32: };
+  33:
+  34: // Page Table Flags (x86-64 standard 4-level paging)
+  35: namespace PageFlags {
+  36:     constexpr uint64_t PRESENT        = 1ULL << 0;
+  37:     constexpr uint64_t WRITABLE       = 1ULL << 1;
+  38:     constexpr uint64_t USER           = 1ULL << 2;
+  39:     constexpr uint64_t WRITE_THROUGH  = 1ULL << 3;
+  40:     constexpr uint64_t NO_CACHE       = 1ULL << 4;
+  41:     constexpr uint64_t ACCESSED       = 1ULL << 5;
+  42:     constexpr uint64_t DIRTY          = 1ULL << 6;
+  43:     constexpr uint64_t HUGE_PAGE      = 1ULL << 7;
+  44:     constexpr uint64_t GLOBAL         = 1ULL << 8;
+  45:     constexpr uint64_t NO_EXECUTE     = 1ULL << 63;
+  46: }
+  47:
+  48: } // namespace aryntra::memory
+  49:
+  50: #endif // ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+--- END FILE ---
+
+========== STEP 2: Linker Script Selection in build.py ==========
+build.py:47: self.ld_lld = self._find_tool(["ld.lld", "ld.lld-22", "ld.lld-21", "ld.lld-20", "ld.lld-19", "ld.lld-18", "lld"])
+build.py:198: linker_script = REPO_ROOT / "scripts" / "linker" / "prototype.ld"
+build.py:202: tc.ld_lld,
+build.py:203: "-T", str(linker_script),
+build.py:285: linker_script = REPO_ROOT / "scripts" / "linker" / "kernel.ld"
+build.py:289: tc.ld_lld,
+build.py:294: "-T", str(linker_script),
+
+========== STEP 3a: kernel.ld ==========
+--- BEGIN FILE: C:\Users\ragha\Projects\aryntra-os\scripts\linker\kernel.ld ---
+   1: /* Aryntra OS - MS-02.1 Higher-Half x86-64 Kernel Linker Script */
+   2:
+   3: OUTPUT_FORMAT(elf64-x86-64)
+   4: OUTPUT_ARCH(i386:x86-64)
+   5: ENTRY(_start)
+   6:
+   7: PHDRS
+   8: {
+   9:     limine_requests PT_LOAD FLAGS(6); /* RW- */
+  10:     text            PT_LOAD FLAGS(5); /* R-X */
+  11:     rodata          PT_LOAD FLAGS(4); /* R-- */
+  12:     data            PT_LOAD FLAGS(6); /* RW- */
+  13: }
+  14:
+  15: SECTIONS
+  16: {
+  17:     /* Canonical x86-64 higher-half kernel virtual base */
+  18:     . = 0xFFFFFFFF80000000;
+  19:     __kernel_start = .;
+  20:
+  21:     .limine_requests : ALIGN(4K) {
+  22:         KEEP(*(.limine_requests_start))
+  23:         KEEP(*(.limine_requests))
+  24:         KEEP(*(.limine_requests_end))
+  25:     } :limine_requests
+  26:
+  27:     . = ALIGN(4K);
+  28:     .text : ALIGN(4K) {
+  29:         *(.text .text.*)
+  30:     } :text
+  31:
+  32:     . = ALIGN(4K);
+  33:     .rodata : ALIGN(4K) {
+  34:         *(.rodata .rodata.*)
+  35:     } :rodata
+  36:
+  37:     . = ALIGN(4K);
+  38:     .data : ALIGN(4K) {
+  39:         *(.data .data.*)
+  40:     } :data
+  41:
+  42:     . = ALIGN(4K);
+  43:     .bss : ALIGN(4K) {
+  44:         *(COMMON)
+  45:         *(.bss .bss.*)
+  46:     } :data
+  47:
+  48:     . = ALIGN(4K);
+  49:     __kernel_end = .;
+  50:
+  51:     /DISCARD/ : {
+  52:         *(.comment)
+  53:         *(.note.*)
+  54:         *(.eh_frame*)
+  55:         *(.debug*)
+  56:     }
+  57: }
+--- END FILE ---
+
+========== STEP 3b: prototype.ld ==========
+--- BEGIN FILE: C:\Users\ragha\Projects\aryntra-os\scripts\linker\prototype.ld ---
+   1: /* Aryntra OS — M-01 Minimal Linker Script */
+   2: ENTRY(aryntra_kernel_prototype_entry)
+   3:
+   4: SECTIONS {
+   5:     . = 0x100000;
+   6:
+   7:     .text : ALIGN(4K) {
+   8:         *(.text .text.*)
+   9:     }
+  10:
+  11:     .rodata : ALIGN(4K) {
+  12:         *(.rodata .rodata.*)
+  13:     }
+  14:
+  15:     .data : ALIGN(4K) {
+  16:         *(.data .data.*)
+  17:     }
+  18:
+  19:     .bss : ALIGN(4K) {
+  20:         *(.bss .bss.*)
+  21:     }
+  22:
+  23:     /DISCARD/ : {
+  24:         *(.comment)
+  25:         *(.note.*)
+  26:         *(.eh_frame)
+  27:     }
+  28: }
+--- END FILE ---
+
+========== STEP 4: kernel/main.cpp ==========
+--- BEGIN FILE: C:\Users\ragha\Projects\aryntra-os\kernel\main.cpp ---
+   1: // Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.1)
+   2: #include <stddef.h>
+   3: #include <stdint.h>
+   4: #include "include/boot_info.hpp"
+   5: #include "include/panic.hpp"
+   6: #include "include/serial.hpp"
+   7: #include "include/memory/physical_memory.hpp"
+   8: #include "include/memory/virtual_memory.hpp"
+   9: #include "include/arch/x86_64/interrupts.hpp"
+  10: #include "include/arch/x86_64/cpu.hpp"
+  11: #include "include/arch/x86_64/apic/local_apic.hpp"
+  12: #include "include/arch/x86_64/apic/io_apic.hpp"
+  13: #include "include/arch/x86_64/timer/lapic_timer.hpp"
+  14:
+  15: extern "C" int rust_runtime_prototype_add(int a, int b);
+  16:
+  17: // Freestanding compiler runtime support
+  18: extern "C" void* memset(void* dest, int value, size_t count) {
+  19:     auto* d = static_cast<uint8_t*>(dest);
+  20:     for (size_t i = 0; i < count; ++i) {
+  21:         d[i] = static_cast<uint8_t>(value);
+  22:     }
+  23:     return dest;
+  24: }
+  25:
+  26: extern "C" void* memcpy(void* dest, const void* src, size_t count) {
+  27:     auto* d = static_cast<uint8_t*>(dest);
+  28:     const auto* s = static_cast<const uint8_t*>(src);
+  29:     for (size_t i = 0; i < count; ++i) {
+  30:         d[i] = s[i];
+  31:     }
+  32:     return dest;
+  33: }
+  34:
+  35: extern "C" void* memmove(void* dest, const void* src, size_t count) {
+  36:     auto* d = static_cast<uint8_t*>(dest);
+  37:     const auto* s = static_cast<const uint8_t*>(src);
+  38:     if (d < s) {
+  39:         for (size_t i = 0; i < count; ++i) {
+  40:             d[i] = s[i];
+  41:         }
+  42:     } else if (d > s) {
+  43:         for (size_t i = count; i > 0; --i) {
+  44:             d[i - 1] = s[i - 1];
+  45:         }
+  46:     }
+  47:     return dest;
+  48: }
+  49:
+  50: extern "C" int memcmp(const void* lhs, const void* rhs, size_t count) {
+  51:     const auto* l = static_cast<const uint8_t*>(lhs);
+  52:     const auto* r = static_cast<const uint8_t*>(rhs);
+  53:     for (size_t i = 0; i < count; ++i) {
+  54:         if (l[i] != r[i]) {
+  55:             return (l[i] < r[i]) ? -1 : 1;
+  56:         }
+  57:     }
+  58:     return 0;
+  59: }
+  60:
+  61: namespace {
+  62:
+  63: void read_cpu_vendor(char out_vendor[13]) {
+  64:     uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+  65:     aryntra::arch::x86_64::cpu::cpuid(0, 0, eax, ebx, ecx, edx);
+  66:     memcpy(&out_vendor[0], &ebx, sizeof(ebx));
+  67:     memcpy(&out_vendor[4], &edx, sizeof(edx));
+  68:     memcpy(&out_vendor[8], &ecx, sizeof(ecx));
+  69:     out_vendor[12] = '\0';
+  70: }
+  71:
+  72: void validate_boot_info(const aryntra::boot::BootInfo& info) {
+  73:     using aryntra::kernel::panic;
+  74:     if (!info.handoff_received) {
+  75:         panic("BOOT_HANDOFF", "Bootloader handoff flag was not set");
+  76:     }
+  77:     if (!info.base_revision_supported) {
+  78:         panic("BOOT_PROTOCOL", "Bootloader protocol base revision is unsupported");
+  79:     }
+  80:     if (info.kernel_stack_top == 0 || (info.kernel_stack_top & 0xF) != 0) {
+  81:         panic("KERNEL_STACK", "Kernel stack pointer is missing or not 16-byte aligned");
+  82:     }
+  83:     if (!info.hhdm_present || info.hhdm_offset == 0) {
+  84:         panic("BOOT_HHDM", "Higher-Half Direct Map (HHDM) response missing");
+  85:     }
+  86:     if (!info.memory_map_present || info.memory_map_entries == 0 || info.usable_memory_bytes == 0) {
+  87:         panic("BOOT_MEMMAP", "Physical memory map missing or contains zero usable RAM");
+  88:     }
+  89: }
+  90:
+  91: } // namespace
+  92:
+  93: namespace aryntra::kernel {
+  94:
+  95: [[noreturn]] void kernel_main(const aryntra::boot::BootInfo& boot_info) {
+  96:     // 1. Initialize early COM1 serial diagnostics
+  97:     if (!serial::init()) {
+  98:         halt_safe();
+  99:     }
+ 100:
+ 101:     serial::write_line("");
+ 102:     serial::write_line("================================");
+ 103:     serial::write_line("         ARYNTRA OS");
+ 104:     serial::write_line("================================");
+ 105:     serial::write_line("");
+ 106:     serial::write_line("[INIT] Early diagnostics initialized");
+ 107:
+ 108:     // 2. Confirm kernel entry and CPU architecture state
+ 109:     serial::write_line("[KERNEL] Entry point reached");
+ 110:     serial::write_line("[KERNEL] Architecture: x86_64");
+ 111:
+ 112:     char cpu_vendor[13];
+ 113:     read_cpu_vendor(cpu_vendor);
+ 114:     serial::write_str("[KERNEL] CPU Vendor: ");
+ 115:     serial::write_line(cpu_vendor);
+ 116:
+ 117:     serial::write_str("[KERNEL] Owned stack top: ");
+ 118:     serial::write_hex64(boot_info.kernel_stack_top);
+ 119:     serial::write_line("");
+ 120:
+ 121:     // 3. Validate bootloader handoff information
+ 122:     serial::write_line("[BOOT] Bootloader handoff received");
+ 123:     if (boot_info.bootloader_info_present) {
+ 124:         serial::write_str("[BOOT] Bootloader: ");
+ 125:         serial::write_str(boot_info.bootloader_name);
+ 126:         serial::write_str(" ");
+ 127:         serial::write_line(boot_info.bootloader_version);
+ 128:     }
+ 129:
+ 130:     serial::write_line("[BOOT] Boot information located");
+ 131:     validate_boot_info(boot_info);
+ 132:
+ 133:     serial::write_str("[BOOT] HHDM offset: ");
+ 134:     serial::write_hex64(boot_info.hhdm_offset);
+ 135:     serial::write_line("");
+ 136:     serial::write_str("[BOOT] Memory map entries: ");
+ 137:     serial::write_u64(boot_info.memory_map_entries);
+ 138:     serial::write_str(" (Usable RAM: ");
+ 139:     serial::write_u64(boot_info.usable_memory_bytes / (1024 * 1024));
+ 140:     serial::write_line(" MiB)");
+ 141:     serial::write_line("[BOOT] Boot information validated");
+ 142:     serial::write_line("");
+ 143:
+ 144:     // 4. Runtime ABI check
+ 145:     serial::write_line("[INIT] Kernel initialization started");
+ 146:     int abi_check = rust_runtime_prototype_add(40, 2);
+ 147:     if (abi_check != 42) {
+ 148:         panic("RUNTIME_ABI", "Rust no_std runtime ABI verification failed");
+ 149:     }
+ 150:     serial::write_line("[INIT] Kernel initialization completed");
+ 151:     serial::write_line("");
+ 152:
+ 153:     // 5. Memory Subsystem Initialization (MS-02.3)
+ 154:     serial::write_line("[MEMORY] Memory subsystem initialization started");
+ 155:     serial::write_line("");
+ 156:     serial::write_line("[MEMORY] Memory map received");
+ 157:     serial::write_line("[MEMORY] Memory regions classified");
+ 158:     serial::write_line("[MEMORY] Protected regions identified");
+ 159:     serial::write_line("");
+ 160:
+ 161:     // Initialize PMM
+ 162:     auto& pmm = memory::PhysicalMemoryManager::instance();
+ 163:     if (!pmm.initialize(boot_info)) {
+ 164:         panic("PMM_INIT", "Physical Memory Manager initialization failed");
+ 165:     }
+ 166:
+ 167:     auto stats = pmm.statistics();
+ 168:     serial::write_line("[PMM] Physical memory manager initialized");
+ 169:     serial::write_line("[PMM] Frame size: 4096 bytes");
+ 170:     serial::write_str("[PMM] Total frames: ");
+ 171:     serial::write_u64(stats.total_frames);
+ 172:     serial::write_line("");
+ 173:     serial::write_str("[PMM] Usable frames: ");
+ 174:     serial::write_u64(stats.usable_frames);
+ 175:     serial::write_line("");
+ 176:     serial::write_str("[PMM] Free frames: ");
+ 177:     serial::write_u64(stats.free_frames);
+ 178:     serial::write_line("");
+ 179:
+ 180:     // Run PMM self-tests
+ 181:     if (!pmm.run_self_test()) {
+ 182:         panic("PMM_TEST", "Physical Memory Manager self-test failed");
+ 183:     }
+ 184:     serial::write_line("[PMM] Frame allocation test passed");
+ 185:     serial::write_line("[PMM] Frame release test passed");
+ 186:     serial::write_line("[PMM] Allocator integrity verified");
+ 187:     serial::write_line("");
+ 188:
+ 189:     // Initialize VMM
+ 190:     auto& vmm = memory::VirtualMemoryManager::instance();
+ 191:     if (!vmm.initialize(pmm)) {
+ 192:         panic("VMM_INIT", "Virtual Memory Manager initialization failed");
+ 193:     }
+ 194:     serial::write_line("[VMM] Existing paging environment inspected");
+ 195:     serial::write_line("[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)");
+ 196:     serial::write_line("[VMM] HHDM information validated");
+ 197:
+ 198:     // Inspect kernel mapping
+ 199:     uint64_t kernel_test_phys = 0;
+ 200:     if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+ 201:         panic("VMM_KERNEL_MAP", "Failed to translate higher-half kernel base mapping");
+ 202:     }
+ 203:     serial::write_line("[VMM] Kernel mapping inspection passed");
+ 204:
+ 205:     // Run VMM self-tests
+ 206:     if (!vmm.run_self_test()) {
+ 207:         panic("VMM_TEST", "Virtual Memory Manager mapping self-test failed");
+ 208:     }
+ 209:     serial::write_line("[VMM] Test mapping created");
+ 210:     serial::write_line("[VMM] Virtual-to-physical translation verified");
+ 211:     serial::write_line("[VMM] Mapping integrity verified");
+ 212:     serial::write_line("");
+ 213:     serial::write_line("[MEMORY] Memory subsystem initialization completed");
+ 214:     serial::write_line("");
+ 215:
+ 216:     // 6. CPU Descriptors & Exception Subsystem (MS-02.4)
+ 217:     serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization started");
+ 218:     serial::write_line("");
+ 219:     if (!arch::x86_64::initialize_descriptors()) {
+ 220:         panic("DESCRIPTORS_INIT", "CPU descriptor subsystem initialization failed");
+ 221:     }
+ 222:     serial::write_line("");
+ 223:     serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization completed");
+ 224:     serial::write_line("");
+ 225:
+ 226:     // 7. Interrupt Subsystem & Hardware Timers (MS-03.1)
+ 227:     serial::write_line("[INTERRUPTS] Hardware interrupt subsystem initialization started");
+ 228:     serial::write_line("");
+ 229:
+ 230:     // 7a. Local APIC Discovery & Initialization
+ 231:     if (!arch::x86_64::apic::LocalApic::is_supported()) {
+ 232:         panic("APIC_DETECT", "Local APIC not supported by CPU");
+ 233:     }
+ 234:     serial::write_line("[INTERRUPTS] Local APIC detected");
+ 235:
+ 236:     auto& lapic = arch::x86_64::apic::LocalApic::instance();
+ 237:     if (!lapic.initialize(vmm)) {
+ 238:         panic("APIC_INIT", "Local APIC initialization failed");
+ 239:     }
+ 240:     serial::write_str("[INTERRUPTS] Local APIC ID: ");
+ 241:     serial::write_u64(lapic.get_id());
+ 242:     serial::write_str(" (Version: ");
+ 243:     serial::write_hex64(lapic.get_version());
+ 244:     serial::write_line(")");
+ 245:     serial::write_line("[INTERRUPTS] Local APIC initialized");
+ 246:
+ 247:     // 7b. I/O APIC Discovery & Routing Configuration
+ 248:     auto& ioapic = arch::x86_64::apic::IoApic::instance();
+ 249:     if (!ioapic.initialize(vmm)) {
+ 250:         panic("IOAPIC_INIT", "I/O APIC initialization failed");
+ 251:     }
+ 252:     serial::write_str("[INTERRUPTS] I/O APIC ID: ");
+ 253:     serial::write_u64(ioapic.get_id());
+ 254:     serial::write_str(" (Max Redirection Entries: ");
+ 255:     serial::write_u64(ioapic.get_max_redirection_entries());
+ 256:     serial::write_line(")");
+ 257:     serial::write_line("[INTERRUPTS] I/O APIC discovered");
+ 258:     serial::write_line("[INTERRUPTS] IRQ routing configured");
+ 259:     serial::write_line("[INTERRUPTS] Dispatcher initialized");
+ 260:
+ 261:     // 7c. Local APIC Timer Configuration
+ 262:     auto& timer = arch::x86_64::timer::LapicTimer::instance();
+ 263:     if (!timer.initialize(lapic)) {
+ 264:         panic("TIMER_INIT", "Local APIC Timer initialization failed");
+ 265:     }
+ 266:     serial::write_line("[TIMER] Local APIC timer configured");
+ 267:     serial::write_line("[TIMER] Interrupt handler registered");
+ 268:
+ 269:     // 7d. Controlled Hardware Interrupt Enablement (sti)
+ 270:     serial::write_line("[INTERRUPTS] Enabling hardware interrupts (sti)");
+ 271:     arch::x86_64::cpu::sti();
+ 272:     serial::write_line("[INTERRUPTS] Interrupts enabled");
+ 273:     serial::write_line("");
+ 274:
+ 275:     // 7e. Observe periodic timer ticks outside ISR context
+ 276:     serial::write_line("[TIMER] Observing periodic hardware timer ticks...");
+ 277:     uint64_t last_observed_tick = 0;
+ 278:     while (timer.get_ticks() < 5) {
+ 279:         uint64_t current_ticks = timer.get_ticks();
+ 280:         if (current_ticks > last_observed_tick) {
+ 281:             last_observed_tick = current_ticks;
+ 282:             serial::write_str("[TIMER] Tick count: ");
+ 283:             serial::write_u64(last_observed_tick);
+ 284:             serial::write_line("");
+ 285:         }
+ 286:         arch::x86_64::cpu::pause();
+ 287:     }
+ 288:     serial::write_line("[TIMER] Periodic timer delivery verified");
+ 289:     serial::write_line("");
+ 290:
+ 291:     serial::write_line("[STATUS] Interrupt subsystem operational");
+ 292:     serial::write_line("[STATUS] Timer infrastructure operational");
+ 293:     serial::write_line("");
+ 294:
+ 295: #ifdef ARYNTRA_TEST_PAGE_FAULT
+ 296:     serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
+ 297:     volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
+ 298:     *bad_ptr = 0xCAFEBABE13374242ULL;
+ 299: #endif
+ 300:
+ 301:     // 8. Report final operational status and enter safe halt state
+ 302:     serial::write_line("[STATUS] Aryntra memory management operational");
+ 303:     serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
+ 304:     serial::write_line("[STATUS] No scheduler available");
+ 305:     serial::write_line("[STATUS] System halted safely");
+ 306:     halt_safe();
+ 307: }
+ 308:
+ 309: } // namespace aryntra::kernel
+--- END FILE ---
+
+========== STEP 5: boot_info.hpp ==========
+--- BEGIN FILE: C:\Users\ragha\Projects\aryntra-os\kernel\include\boot_info.hpp ---
+   1: // Aryntra OS - Bootloader-Independent Boot Information Contract (MS-02.1, MS-02.3)
+   2: // Isolates the kernel from bootloader-specific protocol structures (ADR-0002).
+   3:
+   4: #ifndef ARYNTRA_KERNEL_BOOT_INFO_HPP
+   5: #define ARYNTRA_KERNEL_BOOT_INFO_HPP
+   6:
+   7: #include <stdint.h>
+   8:
+   9: namespace aryntra::boot {
+  10:
+  11: enum class MemoryType : uint32_t {
+  12:     Usable = 0,
+  13:     Reserved = 1,
+  14:     AcpiReclaimable = 2,
+  15:     AcpiNvs = 3,
+  16:     BadMemory = 4,
+  17:     BootloaderReclaimable = 5,
+  18:     KernelAndModules = 6,
+  19:     Framebuffer = 7,
+  20:     Unknown = 8
+  21: };
+  22:
+  23: struct MemoryRegion {
+  24:     uint64_t base;
+  25:     uint64_t length;
+  26:     MemoryType type;
+  27: };
+  28:
+  29: constexpr uint64_t MAX_BOOT_MEMORY_REGIONS = 128;
+  30:
+  31: struct BootInfo {
+  32:     bool handoff_received;
+  33:     bool base_revision_supported;
+  34:     bool bootloader_info_present;
+  35:     const char* bootloader_name;
+  36:     const char* bootloader_version;
+  37:     bool hhdm_present;
+  38:     uint64_t hhdm_offset;
+  39:     bool memory_map_present;
+  40:     uint64_t memory_map_entries;
+  41:     uint64_t usable_memory_bytes;
+  42:     uint64_t kernel_stack_top;
+  43:     const MemoryRegion* memory_map;
+  44: };
+  45:
+  46: } // namespace aryntra::boot
+  47:
+  48: #endif // ARYNTRA_KERNEL_BOOT_INFO_HPP
+--- END FILE ---
+
+========== STEP 6: VMM map_page + unmap_page (lines 85-193) ==========
+  85:
+  86:     physical_address = (pte & ~PAGE_MASK) + (virtual_address & PAGE_MASK);
+  87:     return true;
+  88: }
+  89:
+  90: bool VirtualMemoryManager::map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags) {
+  91:     if (!m_initialized || !is_canonical(virtual_address) || !is_aligned(virtual_address) || !is_aligned(physical_address)) {
+  92:         return false;
+  93:     }
+  94:
+  95:     // Level 4: PML4
+  96:     uint64_t pml4_i = pml4_index(virtual_address);
+  97:     uint64_t pml4e = m_pml4_virt[pml4_i];
+  98:     uint64_t* pdpt = nullptr;
+  99:
+ 100:     if (!(pml4e & PageFlags::PRESENT)) {
+ 101:         uint64_t new_table_phys = 0;
+ 102:         if (!m_pmm->allocate_frame(new_table_phys)) return false;
+ 103:
+ 104:         pdpt = get_table_ptr(new_table_phys);
+ 105:         for (size_t i = 0; i < 512; ++i) pdpt[i] = 0;
+ 106:
+ 107:         m_pml4_virt[pml4_i] = new_table_phys | PageFlags::PRESENT | PageFlags::WRITABLE | (flags & PageFlags::USER);
+ 108:     } else {
+ 109:         pdpt = get_table_ptr(pml4e);
+ 110:         if (pdpt == nullptr) return false;
+ 111:     }
+ 112:
+ 113:     // Level 3: PDPT
+ 114:     uint64_t pdpt_i = pdpt_index(virtual_address);
+ 115:     uint64_t pdpte = pdpt[pdpt_i];
+ 116:     uint64_t* pd = nullptr;
+ 117:
+ 118:     if (!(pdpte & PageFlags::PRESENT)) {
+ 119:         uint64_t new_table_phys = 0;
+ 120:         if (!m_pmm->allocate_frame(new_table_phys)) return false;
+ 121:
+ 122:         pd = get_table_ptr(new_table_phys);
+ 123:         for (size_t i = 0; i < 512; ++i) pd[i] = 0;
+ 124:
+ 125:         pdpt[pdpt_i] = new_table_phys | PageFlags::PRESENT | PageFlags::WRITABLE | (flags & PageFlags::USER);
+ 126:     } else {
+ 127:         if (pdpte & PageFlags::HUGE_PAGE) return false; // Collision with 1 GiB page
+ 128:         pd = get_table_ptr(pdpte);
+ 129:         if (pd == nullptr) return false;
+ 130:     }
+ 131:
+ 132:     // Level 2: PD
+ 133:     uint64_t pd_i = pd_index(virtual_address);
+ 134:     uint64_t pde = pd[pd_i];
+ 135:     uint64_t* pt = nullptr;
+ 136:
+ 137:     if (!(pde & PageFlags::PRESENT)) {
+ 138:         uint64_t new_table_phys = 0;
+ 139:         if (!m_pmm->allocate_frame(new_table_phys)) return false;
+ 140:
+ 141:         pt = get_table_ptr(new_table_phys);
+ 142:         for (size_t i = 0; i < 512; ++i) pt[i] = 0;
+ 143:
+ 144:         pd[pd_i] = new_table_phys | PageFlags::PRESENT | PageFlags::WRITABLE | (flags & PageFlags::USER);
+ 145:     } else {
+ 146:         if (pde & PageFlags::HUGE_PAGE) return false; // Collision with 2 MiB page
+ 147:         pt = get_table_ptr(pde);
+ 148:         if (pt == nullptr) return false;
+ 149:     }
+ 150:
+ 151:     // Level 1: PT
+ 152:     uint64_t pt_i = pt_index(virtual_address);
+ 153:     if (pt[pt_i] & PageFlags::PRESENT) {
+ 154:         // Mapping already exists - do not overwrite silently
+ 155:         return false;
+ 156:     }
+ 157:
+ 158:     pt[pt_i] = (physical_address & ~PAGE_MASK) | flags | PageFlags::PRESENT;
+ 159:     invlpg(virtual_address);
+ 160:     return true;
+ 161: }
+ 162:
+ 163: bool VirtualMemoryManager::unmap_page(uint64_t virtual_address) {
+ 164:     if (!m_initialized || !is_canonical(virtual_address) || !is_aligned(virtual_address)) {
+ 165:         return false;
+ 166:     }
+ 167:
+ 168:     uint64_t pml4_i = pml4_index(virtual_address);
+ 169:     uint64_t pml4e = m_pml4_virt[pml4_i];
+ 170:     if (!(pml4e & PageFlags::PRESENT)) return false;
+ 171:
+ 172:     uint64_t* pdpt = get_table_ptr(pml4e);
+ 173:     if (pdpt == nullptr) return false;
+ 174:     uint64_t pdpt_i = pdpt_index(virtual_address);
+ 175:     uint64_t pdpte = pdpt[pdpt_i];
+ 176:     if (!(pdpte & PageFlags::PRESENT) || (pdpte & PageFlags::HUGE_PAGE)) return false;
+ 177:
+ 178:     uint64_t* pd = get_table_ptr(pdpte);
+ 179:     if (pd == nullptr) return false;
+ 180:     uint64_t pd_i = pd_index(virtual_address);
+ 181:     uint64_t pde = pd[pd_i];
+ 182:     if (!(pde & PageFlags::PRESENT) || (pde & PageFlags::HUGE_PAGE)) return false;
+ 183:
+ 184:     uint64_t* pt = get_table_ptr(pde);
+ 185:     if (pt == nullptr) return false;
+ 186:     uint64_t pt_i = pt_index(virtual_address);
+ 187:     if (!(pt[pt_i] & PageFlags::PRESENT)) return false;
+ 188:
+ 189:     pt[pt_i] = 0;
+ 190:     invlpg(virtual_address);
+ 191:     return true;
+ 192: }
+ 193:
+
+========== STEP 7: PMM allocate_frame + release_frame (lines 185-238) ==========
+ 185:
+ 186:     m_last_search_frame = 0;
+ 187:     m_initialized = true;
+ 188:     return true;
+ 189: }
+ 190:
+ 191: bool PhysicalMemoryManager::allocate_frame(uint64_t& physical_address) {
+ 192:     if (!m_initialized || m_free_frames == 0) {
+ 193:         return false;
+ 194:     }
+ 195:
+ 196:     uint64_t start = m_last_search_frame;
+ 197:     for (uint64_t i = 0; i < m_total_frames; ++i) {
+ 198:         uint64_t f = (start + i) % m_total_frames;
+ 199:         if (!test_bit(f)) {
+ 200:             set_bit(f);
+ 201:             m_free_frames--;
+ 202:             m_allocated_frames++;
+ 203:             m_last_search_frame = (f + 1) % m_total_frames;
+ 204:             physical_address = f * PAGE_SIZE;
+ 205:             return true;
+ 206:         }
+ 207:     }
+ 208:
+ 209:     return false;
+ 210: }
+ 211:
+ 212: bool PhysicalMemoryManager::release_frame(uint64_t physical_address) {
+ 213:     if (!m_initialized) {
+ 214:         return false;
+ 215:     }
+ 216:
+ 217:     if (!is_aligned(physical_address, PAGE_SIZE)) {
+ 218:         return false;
+ 219:     }
+ 220:
+ 221:     uint64_t frame_index = physical_address / PAGE_SIZE;
+ 222:     if (frame_index >= m_total_frames) {
+ 223:         return false;
+ 224:     }
+ 225:
+ 226:     if (!test_bit(frame_index)) {
+ 227:         // Double-free detected (frame was already free)
+ 228:         return false;
+ 229:     }
+ 230:
+ 231:     clear_bit(frame_index);
+ 232:     m_free_frames++;
+ 233:     if (m_allocated_frames > 0) {
+ 234:         m_allocated_frames--;
+ 235:     }
+ 236:     return true;
+ 237: }
+ 238:
+**********************
+Windows PowerShell transcript end
+End time: 20261215140852
+**********************
