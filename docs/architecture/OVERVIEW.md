@@ -1,4 +1,4 @@
-﻿# Aryntra OS — Architecture & Roadmap Overview
+# Aryntra OS — Architecture & Roadmap Overview
 
 Aryntra OS is an experimental, capability-oriented microkernel operating system for x86-64 architecture.
 
@@ -61,3 +61,25 @@ VirtualMemoryManager (VMM) - kernel/memory/virtual_memory.cpp
 ```
 - Contracts: `kernel/include/memory/` (`memory_types.hpp`, `physical_memory.hpp`, `virtual_memory.hpp`)
 - Sprint evidence: `docs/sprints/MS02.3/`
+
+## Kernel Heap & Dynamic Memory Allocator (MS-03.2)
+
+The kernel heap subsystem provides dynamic, byte-granularity memory allocation to higher-half kernel components. It is designed as a two-layer architecture:
+
+1. **Layer 1: Backing Region Provider (`HeapRegion`)**
+ - Allocates contiguous blocks of physical frames from the Physical Memory Manager (PMM).
+ - Maps pages into the canonical virtual reservation window starting at `0xFFFFA00000000000` (PML4 slot 320) with a 1 GiB ceiling (`0xFFFFA00040000000`).
+ - Maintains an intrusive frame ledger on metadata pages to ensure deterministic unmapping and frame release.
+ - Provides complete reverse-order rollback if partial mapping failure occurs during region expansion.
+
+2. **Layer 2: Boundary-Tag Free-List Allocator (`KernelHeap`)**
+ - Intrusive 32-byte block headers (`HeapBlockHeader`) with 16-byte alignment guarantees.
+ - First-fit allocation policy with automatic block splitting when remaining capacity exceeds 48 bytes (`HEAP_MIN_BLOCK_SIZE`).
+ - Constant-time bidirectional coalescing using preceding block boundary tags (`prev_physical_size`) and forward header inspection.
+ - Safe deallocation with magic signature verification (`HEAP_BLOCK_ALLOC_MAGIC` / `HEAP_BLOCK_FREE_MAGIC`) and double-free detection.
+ - Self-tests covering zero-size, invalid alignment, capacity overflow, custom alignment padding, and coalescing.
+
+### Public Interfaces
+- `aryntra::memory::KernelHeap::instance().allocate(size, alignment)`
+- `aryntra::memory::KernelHeap::instance().deallocate(ptr)`
+- C-style convenience wrappers: `kmalloc(size)`, `kmalloc_aligned(size, alignment)`, `kfree(ptr)`
