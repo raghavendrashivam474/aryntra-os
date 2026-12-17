@@ -1,0 +1,1748 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261217233729
+Username: DEVIL007\ragha
+RunAs User: DEVIL007\ragha
+Configuration Name: 
+Machine: DEVIL007 (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\ragha\AppData\Local\Programs\Microsoft VS Code\b0a88f1ae0\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 9080
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+========================================================================
+FILE: kernel\include\arch\x86_64\exception_frame.hpp
+========================================================================
+  (57 lines)
+// Aryntra OS - CPU Exception Frame Contract (MS-02.4)
+
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_EXCEPTION_FRAME_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_EXCEPTION_FRAME_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace aryntra::arch::x86_64 {
+
+// Normalized stack frame received by C++ exception dispatcher (176 bytes)
+// Must exactly match the push order in interrupt_stubs.asm
+struct [[gnu::packed]] ExceptionFrame {
+    // 1. General-purpose registers pushed by isr_common_stub (120 bytes)
+    // Pushed in order: RAX..R15, so R15 is at lowest address (TOS)
+    uint64_t r15;
+    uint64_t r14;
+    uint64_t r13;
+    uint64_t r12;
+    uint64_t r11;
+    uint64_t r10;
+    uint64_t r9;
+    uint64_t r8;
+    uint64_t rbp;
+    uint64_t rdi;
+    uint64_t rsi;
+    uint64_t rdx;
+    uint64_t rcx;
+    uint64_t rbx;
+    uint64_t rax;
+
+    // 2. Exception vector and normalized error code (16 bytes)
+    uint64_t vector;
+    uint64_t error_code;
+
+    // 3. Hardware-pushed exception frame (40 bytes)
+    uint64_t rip;
+    uint64_t cs;
+    uint64_t rflags;
+    uint64_t rsp;
+    uint64_t ss;
+};
+
+static_assert(sizeof(ExceptionFrame) == 176, "ExceptionFrame must be exactly 176 bytes");
+static_assert(offsetof(ExceptionFrame, r15) == 0, "ExceptionFrame.r15 offset mismatch");
+static_assert(offsetof(ExceptionFrame, rax) == 112, "ExceptionFrame.rax offset mismatch");
+static_assert(offsetof(ExceptionFrame, vector) == 120, "ExceptionFrame.vector offset mismatch");
+static_assert(offsetof(ExceptionFrame, error_code) == 128, "ExceptionFrame.error_code offset mismatch");
+static_assert(offsetof(ExceptionFrame, rip) == 136, "ExceptionFrame.rip offset mismatch");
+static_assert(offsetof(ExceptionFrame, cs) == 144, "ExceptionFrame.cs offset mismatch");
+static_assert(offsetof(ExceptionFrame, rflags) == 152, "ExceptionFrame.rflags offset mismatch");
+static_assert(offsetof(ExceptionFrame, rsp) == 160, "ExceptionFrame.rsp offset mismatch");
+static_assert(offsetof(ExceptionFrame, ss) == 168, "ExceptionFrame.ss offset mismatch");
+
+} // namespace aryntra::arch::x86_64
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_EXCEPTION_FRAME_HPP
+
+========================================================================
+FILE: kernel\include\arch\x86_64\cpu.hpp
+========================================================================
+  (99 lines)
+// Aryntra OS - Low-Level x86-64 CPU Primitives & Control Instructions (MS-03.1)
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+#include <stdint.h>
+
+namespace aryntra::arch::x86_64::cpu {
+
+// --- Port I/O Primitives ---
+
+inline void outb(uint16_t port, uint8_t val) {
+    asm volatile("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint8_t inb(uint16_t port) {
+    uint8_t ret;
+    asm volatile("inb %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outw(uint16_t port, uint16_t val) {
+    asm volatile("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint16_t inw(uint16_t port) {
+    uint16_t ret;
+    asm volatile("inw %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outl(uint16_t port, uint32_t val) {
+    asm volatile("outl %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint32_t inl(uint16_t port) {
+    uint32_t ret;
+    asm volatile("inl %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void io_wait() {
+    // Port 0x80 is historically unused and safe for a ~1 microsecond I/O delay
+    outb(0x80, 0x00);
+}
+
+// --- Model Specific Register (MSR) Primitives ---
+
+inline uint64_t rdmsr(uint32_t msr) {
+    uint32_t low = 0;
+    uint32_t high = 0;
+    asm volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return (static_cast<uint64_t>(high) << 32) | static_cast<uint64_t>(low);
+}
+
+inline void wrmsr(uint32_t msr, uint64_t value) {
+    uint32_t low = static_cast<uint32_t>(value & 0xFFFFFFFF);
+    uint32_t high = static_cast<uint32_t>((value >> 32) & 0xFFFFFFFF);
+    asm volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr));
+}
+
+// --- CPUID Primitive ---
+
+inline void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t& eax, uint32_t& ebx, uint32_t& ecx, uint32_t& edx) {
+    asm volatile("cpuid"
+                 : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                 : "a"(leaf), "c"(subleaf));
+}
+
+// --- Processor State & Interrupt Control Primitives ---
+
+inline void cli() {
+    asm volatile("cli" : : : "memory");
+}
+
+inline void sti() {
+    asm volatile("sti" : : : "memory");
+}
+
+inline void hlt() {
+    asm volatile("hlt" : : : "memory");
+}
+
+inline void pause() {
+    asm volatile("pause" : : : "memory");
+}
+
+inline uint64_t read_rflags() {
+    uint64_t rflags;
+    asm volatile("pushfq; popq %0" : "=r"(rflags) : : "memory");
+    return rflags;
+}
+
+inline bool are_interrupts_enabled() {
+    return (read_rflags() & (1ULL << 9)) != 0; // Bit 9 = IF (Interrupt Flag)
+}
+
+} // namespace aryntra::arch::x86_64::cpu
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+========================================================================
+FILE: kernel\include\arch\x86_64\tss.hpp
+========================================================================
+  (47 lines)
+// Aryntra OS - Task State Segment (TSS) Interface (MS-02.4)
+
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_TSS_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_TSS_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace aryntra::arch::x86_64 {
+
+// Standard 64-bit x86-64 Task State Segment structure (104 bytes)
+struct [[gnu::packed]] TSS {
+    uint32_t reserved0{0};
+    uint64_t rsp0{0};
+    uint64_t rsp1{0};
+    uint64_t rsp2{0};
+    uint64_t reserved1{0};
+    uint64_t ist[7]{0, 0, 0, 0, 0, 0, 0}; // ist[0] = IST1, ..., ist[6] = IST7
+    uint64_t reserved2{0};
+    uint16_t reserved3{0};
+    uint16_t iomap_base{sizeof(TSS)}; // Offset to I/O bitmap (set to 104 to disable)
+};
+static_assert(sizeof(TSS) == 104, "64-bit TSS structure must be exactly 104 bytes");
+
+class TSSManager {
+public:
+    static TSSManager& instance();
+
+    void initialize();
+    void load();
+
+    uint64_t get_tss_address() const { return reinterpret_cast<uint64_t>(&m_tss); }
+    uint32_t get_tss_size() const { return sizeof(TSS); }
+    uint64_t get_double_fault_stack_top() const;
+
+    bool is_initialized() const { return m_initialized; }
+
+private:
+    TSSManager() = default;
+
+    TSS m_tss{};
+    bool m_initialized{false};
+};
+
+} // namespace aryntra::arch::x86_64
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_TSS_HPP
+
+========================================================================
+FILE: kernel\arch\x86_64\tss.cpp
+========================================================================
+  (58 lines)
+// Aryntra OS - Task State Segment (TSS) Implementation (MS-02.4)
+
+#include "../../include/arch/x86_64/tss.hpp"
+#include "../../include/arch/x86_64/gdt.hpp"
+#include "../../include/serial.hpp"
+
+// External kernel boot stack declared in boot/entry.asm
+extern "C" uint8_t kernel_boot_stack_top;
+
+namespace aryntra::arch::x86_64 {
+
+namespace {
+
+// Dedicated, statically-reserved 16 KiB double-fault stack (16-byte aligned)
+constexpr size_t DOUBLE_FAULT_STACK_SIZE = 16384; // 16 KiB
+alignas(16) uint8_t g_double_fault_stack[DOUBLE_FAULT_STACK_SIZE];
+
+inline void ltr(uint16_t selector) {
+    asm volatile("ltr %0" : : "r"(selector));
+}
+
+} // namespace
+
+TSSManager& TSSManager::instance() {
+    static TSSManager s_instance;
+    return s_instance;
+}
+
+uint64_t TSSManager::get_double_fault_stack_top() const {
+    return reinterpret_cast<uint64_t>(&g_double_fault_stack[DOUBLE_FAULT_STACK_SIZE]);
+}
+
+void TSSManager::initialize() {
+    // 1. Configure RSP0 from existing kernel stack symbol
+    m_tss.rsp0 = reinterpret_cast<uint64_t>(&kernel_boot_stack_top);
+    m_tss.rsp1 = 0;
+    m_tss.rsp2 = 0;
+
+    // 2. Configure IST1 for Double Fault (#DF) handler
+    m_tss.ist[0] = get_double_fault_stack_top();
+
+    // 3. Set I/O Map Base Address to disable I/O permissions bitmap
+    m_tss.iomap_base = static_cast<uint16_t>(sizeof(TSS));
+
+    // 4. Install TSS descriptor in GDT
+    GDTManager::instance().set_tss_descriptor(
+        reinterpret_cast<uint64_t>(&m_tss),
+        sizeof(TSS) - 1
+    );
+
+    m_initialized = true;
+}
+
+void TSSManager::load() {
+    ltr(TSS_SELECTOR);
+}
+
+} // namespace aryntra::arch::x86_64
+
+========================================================================
+FILE: kernel\include\arch\x86_64\gdt.hpp
+========================================================================
+  (44 lines)
+// Aryntra OS - Global Descriptor Table (GDT) Interface (MS-02.4)
+
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_GDT_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_GDT_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace aryntra::arch::x86_64 {
+
+// Standard GDT Selector Offsets (TD-01)
+constexpr uint16_t KERNEL_CODE_SELECTOR = 0x08; // Slot 1 (DPL=0, Code 64-bit)
+constexpr uint16_t KERNEL_DATA_SELECTOR = 0x10; // Slot 2 (DPL=0, Data 64-bit)
+constexpr uint16_t TSS_SELECTOR         = 0x18; // Slot 3-4 (DPL=0, TSS 64-bit)
+
+struct [[gnu::packed]] GDTPointer {
+    uint16_t limit;
+    uint64_t base;
+};
+static_assert(sizeof(GDTPointer) == 10, "GDTPointer must be exactly 10 bytes");
+
+class GDTManager {
+public:
+    static GDTManager& instance();
+
+    void initialize();
+    void set_tss_descriptor(uint64_t tss_base, uint32_t tss_limit);
+    void load();
+
+    bool is_initialized() const { return m_initialized; }
+
+private:
+    GDTManager() = default;
+
+    // 5 entries: Null (0), Kernel Code (1), Kernel Data (2), TSS Low (3), TSS High (4)
+    static constexpr size_t GDT_ENTRY_COUNT = 5;
+    uint64_t m_entries[GDT_ENTRY_COUNT]{0};
+    GDTPointer m_gdtr{0, 0};
+    bool m_initialized{false};
+};
+
+} // namespace aryntra::arch::x86_64
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_GDT_HPP
+
+========================================================================
+FILE: kernel\arch\x86_64\gdt.cpp
+========================================================================
+  (104 lines)
+// Aryntra OS - Global Descriptor Table (GDT) Implementation (MS-02.4)
+
+#include "../../include/arch/x86_64/gdt.hpp"
+#include "../../include/serial.hpp"
+
+namespace aryntra::arch::x86_64 {
+
+namespace {
+
+// Low-level GDT and segment reload routines
+inline void lgdt(const GDTPointer* gdtr) {
+    asm volatile("lgdt (%0)" : : "r"(gdtr) : "memory");
+}
+
+inline void reload_segments() {
+    // 1. Reload CS via far return
+    asm volatile(
+        "pushq %[code_sel]\n\t"
+        "leaq 1f(%%rip), %%rax\n\t"
+        "pushq %%rax\n\t"
+        "lretq\n\t"
+        "1:\n\t"
+        "mov %[data_sel], %%ax\n\t"
+        "mov %%ax, %%ds\n\t"
+        "mov %%ax, %%es\n\t"
+        "mov %%ax, %%ss\n\t"
+        "xor %%ax, %%ax\n\t"
+        "mov %%ax, %%fs\n\t"
+        "mov %%ax, %%gs\n\t"
+        :
+        : [code_sel] "i"(KERNEL_CODE_SELECTOR),
+          [data_sel] "r"(KERNEL_DATA_SELECTOR)
+        : "rax", "memory"
+    );
+}
+
+} // namespace
+
+GDTManager& GDTManager::instance() {
+    static GDTManager s_instance;
+    return s_instance;
+}
+
+void GDTManager::initialize() {
+    // Slot 0 (0x00): Null Descriptor
+    m_entries[0] = 0x0000000000000000ULL;
+
+    // Slot 1 (0x08): Kernel 64-bit Code Segment
+    // Base = 0, Limit = 0xFFFFF, Type = 0xA (Execute/Read), S = 1, DPL = 0, P = 1, L = 1, D = 0, G = 1
+    m_entries[1] = 0x00AF9A000000FFFFULL;
+
+    // Slot 2 (0x10): Kernel 64-bit Data Segment
+    // Base = 0, Limit = 0xFFFFF, Type = 0x2 (Read/Write), S = 1, DPL = 0, P = 1, L = 0, D = 1, G = 1
+    m_entries[2] = 0x00CF92000000FFFFULL;
+
+    // Slots 3-4 (0x18): 64-bit TSS descriptor (initialized to 0, populated via set_tss_descriptor)
+    m_entries[3] = 0x0000000000000000ULL;
+    m_entries[4] = 0x0000000000000000ULL;
+
+    m_gdtr.limit = static_cast<uint16_t>(sizeof(m_entries) - 1);
+    m_gdtr.base = reinterpret_cast<uint64_t>(&m_entries[0]);
+
+    m_initialized = true;
+}
+
+void GDTManager::set_tss_descriptor(uint64_t tss_base, uint32_t tss_limit) {
+    // 64-bit System Segment (TSS) Descriptor occupies two 8-byte slots:
+    // Low 8 bytes:
+    //   Limit 15:0  = tss_limit & 0xFFFF
+    //   Base 23:0   = tss_base & 0xFFFFFF
+    //   Type        = 0x9 (64-bit TSS Available)
+    //   S           = 0 (System descriptor)
+    //   DPL         = 0 (Ring 0)
+    //   P           = 1 (Present)
+    //   Limit 19:16 = (tss_limit >> 16) & 0xF
+    //   AVL         = 0, L = 0, D/B = 0, G = 0
+    //   Base 31:24  = (tss_base >> 24) & 0xFF
+    // High 8 bytes:
+    //   Base 63:32  = (tss_base >> 32) & 0xFFFFFFFF
+    //   Reserved    = 0
+
+    uint64_t limit_low = tss_limit & 0xFFFFULL;
+    uint64_t limit_high = (tss_limit >> 16) & 0xFULL;
+    uint64_t base_low = tss_base & 0xFFFFFFULL;
+    uint64_t base_mid = (tss_base >> 24) & 0xFFULL;
+    uint64_t base_high = (tss_base >> 32) & 0xFFFFFFFFULL;
+
+    uint64_t type_attr = 0x89ULL; // P=1, DPL=00, S=0, Type=1001b (64-bit TSS Available)
+
+    m_entries[3] = limit_low |
+                   (base_low << 16) |
+                   (type_attr << 40) |
+                   (limit_high << 48) |
+                   (base_mid << 56);
+
+    m_entries[4] = base_high;
+}
+
+void GDTManager::load() {
+    lgdt(&m_gdtr);
+    reload_segments();
+}
+
+} // namespace aryntra::arch::x86_64
+
+========================================================================
+FILE: kernel\include\arch\x86_64\interrupts.hpp
+========================================================================
+  (64 lines)
+// Aryntra OS - Exception & Hardware Interrupt Subsystem Interface (MS-02.4, MS-03.1)
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+#include "exception_frame.hpp"
+
+namespace aryntra::arch::x86_64 {
+
+// Exception vector definitions (0-31)
+namespace ExceptionVector {
+    constexpr uint8_t DIVIDE_ERROR                = 0;
+    constexpr uint8_t DEBUG                       = 1;
+    constexpr uint8_t NON_MASKABLE_INTERRUPT      = 2;
+    constexpr uint8_t BREAKPOINT                  = 3;
+    constexpr uint8_t OVERFLOW                    = 4;
+    constexpr uint8_t BOUND_RANGE_EXCEEDED        = 5;
+    constexpr uint8_t INVALID_OPCODE              = 6;
+    constexpr uint8_t DEVICE_NOT_AVAILABLE        = 7;
+    constexpr uint8_t DOUBLE_FAULT                = 8;
+    constexpr uint8_t COPROCESSOR_SEGMENT_OVERRUN = 9;
+    constexpr uint8_t INVALID_TSS                 = 10;
+    constexpr uint8_t SEGMENT_NOT_PRESENT         = 11;
+    constexpr uint8_t STACK_SEGMENT_FAULT         = 12;
+    constexpr uint8_t GENERAL_PROTECTION_FAULT    = 13;
+    constexpr uint8_t PAGE_FAULT                  = 14;
+    constexpr uint8_t RESERVED_15                 = 15;
+    constexpr uint8_t X87_FLOATING_POINT          = 16;
+    constexpr uint8_t ALIGNMENT_CHECK             = 17;
+    constexpr uint8_t MACHINE_CHECK               = 18;
+    constexpr uint8_t SIMD_FLOATING_POINT         = 19;
+    constexpr uint8_t VIRTUALIZATION              = 20;
+    constexpr uint8_t CONTROL_PROTECTION          = 21;
+    constexpr uint8_t HYPERVISOR_INJECTION        = 28;
+    constexpr uint8_t VMM_COMMUNICATION           = 29;
+    constexpr uint8_t SECURITY                    = 30;
+}
+
+// Hardware IRQ Callback Handler Type Contract
+using IrqHandler = void (*)(const ExceptionFrame* frame);
+
+// Subsystem initialization: orchestrates GDT, TSS, and IDT in strict dependency order
+bool initialize_descriptors();
+
+// Hardware IRQ Registration Contract
+bool register_irq_handler(uint8_t vector, IrqHandler handler);
+bool unregister_irq_handler(uint8_t vector);
+
+// Diagnostic Accounting Accessors
+uint64_t get_irq_count(uint8_t vector);
+uint64_t get_total_irq_count();
+uint64_t get_spurious_irq_count();
+
+// Retrieve human-readable name for an architectural exception vector
+const char* get_exception_name(uint64_t vector);
+
+} // namespace aryntra::arch::x86_64
+
+// Common C-ABI dispatchers invoked by interrupt_stubs.asm
+extern "C" [[noreturn]] void exception_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
+extern "C" void irq_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_INTERRUPTS_HPP
+
+========================================================================
+FILE: kernel\include\arch\x86_64\idt.hpp
+========================================================================
+  (57 lines)
+// Aryntra OS - Interrupt Descriptor Table (IDT) Interface (MS-02.4)
+
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_IDT_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_IDT_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace aryntra::arch::x86_64 {
+
+// Standard 64-bit IDT Gate Descriptor (16 bytes packed)
+struct [[gnu::packed]] IDTGate {
+    uint16_t offset_low{0};      // Handler target address bits 0..15
+    uint16_t selector{0};        // Code segment selector in GDT
+    uint8_t  ist{0};             // Bits 0..2 = IST index (0 = legacy RSP0, 1..7 = IST1..IST7)
+    uint8_t  type_attributes{0}; // Gate Type (0xE = 64-bit Interrupt), DPL (bits 5-6), Present (bit 7)
+    uint16_t offset_middle{0};   // Handler target address bits 16..31
+    uint32_t offset_high{0};     // Handler target address bits 32..63
+    uint32_t reserved{0};        // Reserved (must be zero)
+};
+static_assert(sizeof(IDTGate) == 16, "64-bit IDTGate must be exactly 16 bytes");
+
+struct [[gnu::packed]] IDTPointer {
+    uint16_t limit;
+    uint64_t base;
+};
+static_assert(sizeof(IDTPointer) == 10, "IDTPointer must be exactly 10 bytes");
+
+// Common gate type attributes
+namespace IDTAttributes {
+    constexpr uint8_t INTERRUPT_GATE_RING0 = 0x8E; // Present, Ring 0, 64-bit Interrupt Gate
+    constexpr uint8_t TRAP_GATE_RING0      = 0x8F; // Present, Ring 0, 64-bit Trap Gate
+}
+
+class IDTManager {
+public:
+    static IDTManager& instance();
+
+    static constexpr size_t IDT_ENTRY_COUNT = 256;
+
+    void initialize();
+    void set_gate(uint8_t vector, uint64_t handler_addr, uint8_t ist = 0, uint8_t type_attr = IDTAttributes::INTERRUPT_GATE_RING0);
+    void load();
+
+    bool is_initialized() const { return m_initialized; }
+
+private:
+    IDTManager() = default;
+
+    IDTGate m_gates[IDT_ENTRY_COUNT]{};
+    IDTPointer m_idtr{0, 0};
+    bool m_initialized{false};
+};
+
+} // namespace aryntra::arch::x86_64
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_IDT_HPP
+
+========================================================================
+FILE: kernel\arch\x86_64\interrupt_stubs.asm
+========================================================================
+  (214 lines)
+; Aryntra OS - CPU Exception & Hardware IRQ Assembly Entry Stubs (MS-02.4, MS-03.1)
+; Normalizes CPU exception entry, handles error code variance, generates
+; dedicated returning stubs for hardware IRQ vectors 32-255, preserves
+; general-purpose registers, enforces System V AMD64 stack alignment, and
+; bridges execution into C++ exception and IRQ dispatchers.
+
+bits 64
+default rel
+
+extern exception_dispatcher
+extern irq_dispatcher
+
+section .text
+
+; ---------------------------------------------------------------------------
+; Macros for CPU Exceptions (Vectors 0-31)
+; ---------------------------------------------------------------------------
+
+; Macro for exceptions that DO NOT push an error code (pushes dummy 0)
+%macro ISR_NOERRCODE 1
+global isr_stub_%1
+isr_stub_%1:
+    push qword 0        ; Push dummy error code
+    push qword %1       ; Push vector number
+    jmp isr_common_stub
+%endmacro
+
+; Macro for exceptions that DO push an error code
+%macro ISR_ERRCODE 1
+global isr_stub_%1
+isr_stub_%1:
+    ; CPU already pushed error code
+    push qword %1       ; Push vector number
+    jmp isr_common_stub
+%endmacro
+
+; CPU Exception Vectors 0-31
+ISR_NOERRCODE 0   ; #DE Divide Error
+ISR_NOERRCODE 1   ; #DB Debug
+ISR_NOERRCODE 2   ; NMI Non-Maskable Interrupt
+ISR_NOERRCODE 3   ; #BP Breakpoint
+ISR_NOERRCODE 4   ; #OF Overflow
+ISR_NOERRCODE 5   ; #BR Bound Range Exceeded
+ISR_NOERRCODE 6   ; #UD Invalid Opcode
+ISR_NOERRCODE 7   ; #NM Device Not Available
+ISR_ERRCODE   8   ; #DF Double Fault (Pushes 0)
+ISR_NOERRCODE 9   ; Coprocessor Segment Overrun
+ISR_ERRCODE   10  ; #TS Invalid TSS
+ISR_ERRCODE   11  ; #NP Segment Not Present
+ISR_ERRCODE   12  ; #SS Stack-Segment Fault
+ISR_ERRCODE   13  ; #GP General Protection Fault
+ISR_ERRCODE   14  ; #PF Page Fault
+ISR_NOERRCODE 15  ; Reserved
+ISR_NOERRCODE 16  ; #MF x87 Floating-Point Exception
+ISR_ERRCODE   17  ; #AC Alignment Check
+ISR_NOERRCODE 18  ; #MC Machine Check
+ISR_NOERRCODE 19  ; #XM SIMD Floating-Point Exception
+ISR_NOERRCODE 20  ; #VE Virtualization Exception
+ISR_ERRCODE   21  ; #CP Control Protection Exception
+ISR_NOERRCODE 22  ; Reserved
+ISR_NOERRCODE 23  ; Reserved
+ISR_NOERRCODE 24  ; Reserved
+ISR_NOERRCODE 25  ; Reserved
+ISR_NOERRCODE 26  ; Reserved
+ISR_NOERRCODE 27  ; Reserved
+ISR_NOERRCODE 28  ; #HV Hypervisor Injection Exception
+ISR_ERRCODE   29  ; #VC VMM Communication Exception
+ISR_ERRCODE   30  ; #SX Security Exception
+ISR_NOERRCODE 31  ; Reserved
+
+; ---------------------------------------------------------------------------
+; Macros for Hardware IRQs (Vectors 32-255)
+; ---------------------------------------------------------------------------
+
+%macro IRQ_STUB 1
+global irq_stub_%1
+irq_stub_%1:
+    push qword 0        ; Push dummy error code (normalizes ExceptionFrame layout)
+    push qword %1       ; Push vector number
+    jmp irq_common_stub
+%endmacro
+
+; Generate IRQ Stubs 32-255 (224 distinct entry points)
+%assign i 32
+%rep 224
+    IRQ_STUB i
+%assign i i+1
+%endrep
+
+; ---------------------------------------------------------------------------
+; Common Assembly Bridge to C++ Exception Dispatcher (Non-Returning)
+; ---------------------------------------------------------------------------
+isr_common_stub:
+    ; 1. Preserve all 15 general-purpose registers
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+
+    ; 2. Enforce System V AMD64 ABI invariants:
+    ;    - Direction flag DF must be cleared
+    ;    - RDI = 1st parameter (pointer to ExceptionFrame at RSP)
+    cld
+    mov rdi, rsp
+
+    ; 3. Call C++ exception dispatcher (terminal)
+    call exception_dispatcher
+
+    ; 4. Fallback recovery path if dispatcher ever returns:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 16
+    iretq
+
+; ---------------------------------------------------------------------------
+; Common Assembly Bridge to C++ IRQ Dispatcher (Returning via iretq)
+; ---------------------------------------------------------------------------
+irq_common_stub:
+    ; 1. Preserve all 15 general-purpose registers
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+
+    ; 2. Enforce System V AMD64 ABI invariants:
+    ;    - Direction flag DF must be cleared
+    ;    - RDI = 1st parameter (pointer to ExceptionFrame at RSP)
+    cld
+    mov rdi, rsp
+
+    ; 3. Call C++ hardware IRQ dispatcher
+    call irq_dispatcher
+
+    ; 4. Restore register context and return to interrupted instruction
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+
+    ; Drop normalized vector and dummy error code
+    add rsp, 16
+
+    ; Return from interrupt (restores RIP, CS, RFLAGS, RSP, SS)
+    iretq
+
+; ---------------------------------------------------------------------------
+; Descriptor Stub Tables
+; ---------------------------------------------------------------------------
+section .rodata
+align 8
+
+; Exception Stub Table (Vectors 0-31)
+global isr_stub_table
+isr_stub_table:
+%assign i 0
+%rep 32
+    dq isr_stub_%+i
+%assign i i+1
+%endrep
+
+; Hardware IRQ Stub Table (Vectors 32-255)
+global irq_stub_table
+irq_stub_table:
+%assign i 32
+%rep 224
+    dq irq_stub_%+i
+%assign i i+1
+%endrep
+
+========================================================================
+FILE: kernel\arch\x86_64\interrupts.cpp
+========================================================================
+  (308 lines)
+// Aryntra OS - Exception & Hardware IRQ Dispatcher Implementation (MS-02.4, MS-03.1)
+#include "../../include/arch/x86_64/interrupts.hpp"
+#include "../../include/arch/x86_64/gdt.hpp"
+#include "../../include/arch/x86_64/tss.hpp"
+#include "../../include/arch/x86_64/idt.hpp"
+#include "../../include/arch/x86_64/apic/local_apic.hpp"
+#include "../../include/serial.hpp"
+#include "../../include/panic.hpp"
+
+// External stub tables defined in interrupt_stubs.asm
+extern "C" const uint64_t isr_stub_table[32];
+extern "C" const uint64_t irq_stub_table[224];
+
+namespace aryntra::arch::x86_64 {
+
+namespace {
+
+// IRQ Handler Registration Table (Vectors 32-255)
+IrqHandler g_irq_handlers[256] = {nullptr};
+uint64_t   g_irq_counts[256]   = {0};
+uint64_t   g_spurious_count    = 0;
+uint64_t   g_total_irq_count   = 0;
+
+const char* const EXCEPTION_NAMES[32] = {
+    "Divide Error (#DE)",
+    "Debug (#DB)",
+    "Non-Maskable Interrupt (#NMI)",
+    "Breakpoint (#BP)",
+    "Overflow (#OF)",
+    "Bound Range Exceeded (#BR)",
+    "Invalid Opcode (#UD)",
+    "Device Not Available (#NM)",
+    "Double Fault (#DF)",
+    "Coprocessor Segment Overrun",
+    "Invalid TSS (#TS)",
+    "Segment Not Present (#NP)",
+    "Stack-Segment Fault (#SS)",
+    "General Protection Fault (#GP)",
+    "Page Fault (#PF)",
+    "Reserved (Vector 15)",
+    "x87 Floating-Point Exception (#MF)",
+    "Alignment Check (#AC)",
+    "Machine Check (#MC)",
+    "SIMD Floating-Point Exception (#XM)",
+    "Virtualization Exception (#VE)",
+    "Control Protection Exception (#CP)",
+    "Reserved (Vector 22)",
+    "Reserved (Vector 23)",
+    "Reserved (Vector 24)",
+    "Reserved (Vector 25)",
+    "Reserved (Vector 26)",
+    "Reserved (Vector 27)",
+    "Hypervisor Injection Exception (#HV)",
+    "VMM Communication Exception (#VC)",
+    "Security Exception (#SX)",
+    "Reserved (Vector 31)"
+};
+
+inline uint64_t read_cr2() {
+    uint64_t cr2_val;
+    asm volatile("mov %%cr2, %0" : "=r"(cr2_val));
+    return cr2_val;
+}
+
+void dump_registers(const ExceptionFrame* frame) {
+    using namespace aryntra::kernel::serial;
+    write_str("[EXCEPTION] RAX: "); write_hex64(frame->rax);
+    write_str("  RBX: "); write_hex64(frame->rbx);
+    write_str("  RCX: "); write_hex64(frame->rcx);
+    write_line("");
+    write_str("[EXCEPTION] RDX: "); write_hex64(frame->rdx);
+    write_str("  RSI: "); write_hex64(frame->rsi);
+    write_str("  RDI: "); write_hex64(frame->rdi);
+    write_line("");
+    write_str("[EXCEPTION] RBP: "); write_hex64(frame->rbp);
+    write_str("  RSP: "); write_hex64(frame->rsp);
+    write_str("  R8 : "); write_hex64(frame->r8);
+    write_line("");
+    write_str("[EXCEPTION] R9 : "); write_hex64(frame->r9);
+    write_str("  R10: "); write_hex64(frame->r10);
+    write_str("  R11: "); write_hex64(frame->r11);
+    write_line("");
+    write_str("[EXCEPTION] R12: "); write_hex64(frame->r12);
+    write_str("  R13: "); write_hex64(frame->r13);
+    write_str("  R14: "); write_hex64(frame->r14);
+    write_line("");
+    write_str("[EXCEPTION] R15: "); write_hex64(frame->r15);
+    write_line("");
+}
+
+void handle_page_fault_diagnostics(const ExceptionFrame* frame) {
+    using namespace aryntra::kernel::serial;
+    uint64_t cr2 = read_cr2();
+    uint64_t err = frame->error_code;
+
+    write_str("[EXCEPTION] Fault Address (CR2): ");
+    write_hex64(cr2);
+    write_line("");
+    write_str("[EXCEPTION] Error Code: ");
+    write_hex64(err);
+    write_line("");
+
+    write_str("[EXCEPTION] Cause: ");
+    if (err & (1ULL << 0)) {
+        write_line("Page-level protection violation");
+    } else {
+        write_line("Non-present page");
+    }
+
+    write_str("[EXCEPTION] Access: ");
+    if (err & (1ULL << 1)) {
+        write_line("Write");
+    } else {
+        write_line("Read");
+    }
+
+    write_str("[EXCEPTION] Privilege: ");
+    if (err & (1ULL << 2)) {
+        write_line("User");
+    } else {
+        write_line("Supervisor");
+    }
+
+    if (err & (1ULL << 3)) {
+        write_line("[EXCEPTION] Reserved Bit Violation: Yes");
+    }
+
+    write_str("[EXCEPTION] Instruction Fetch: ");
+    if (err & (1ULL << 4)) {
+        write_line("Yes");
+    } else {
+        write_line("No");
+    }
+
+    if (err & (1ULL << 5)) {
+        write_line("[EXCEPTION] Protection Key: Violation");
+    }
+
+    if (err & (1ULL << 6)) {
+        write_line("[EXCEPTION] Shadow Stack: Violation");
+    }
+}
+
+} // namespace
+
+const char* get_exception_name(uint64_t vector) {
+    if (vector < 32) {
+        return EXCEPTION_NAMES[vector];
+    }
+    return "Hardware IRQ / External Vector";
+}
+
+bool register_irq_handler(uint8_t vector, IrqHandler handler) {
+    if (vector < 32 || handler == nullptr) {
+        return false;
+    }
+    if (g_irq_handlers[vector] != nullptr) {
+        return false; // Reject duplicate registration without explicit unregister
+    }
+    g_irq_handlers[vector] = handler;
+    return true;
+}
+
+bool unregister_irq_handler(uint8_t vector) {
+    if (vector < 32) {
+        return false;
+    }
+    g_irq_handlers[vector] = nullptr;
+    return true;
+}
+
+uint64_t get_irq_count(uint8_t vector) {
+    return g_irq_counts[vector];
+}
+
+uint64_t get_total_irq_count() {
+    return g_total_irq_count;
+}
+
+uint64_t get_spurious_irq_count() {
+    return g_spurious_count;
+}
+
+bool initialize_descriptors() {
+    using namespace aryntra::kernel::serial;
+
+    // 1. Initialize & load GDT
+    write_line("[GDT] Initializing Global Descriptor Table");
+    auto& gdt = GDTManager::instance();
+    gdt.initialize();
+
+    // 2. Initialize TSS & Double-Fault Stack
+    write_line("[TSS] Initializing Task State Segment");
+    auto& tss = TSSManager::instance();
+    tss.initialize();
+    write_line("[TSS] Double-fault IST stack configured");
+
+    // Load GDT with TSS descriptor installed
+    gdt.load();
+    write_line("[GDT] GDT loaded successfully");
+
+    // Load Task Register
+    tss.load();
+    write_line("[TSS] Task Register loaded successfully");
+
+    // 3. Initialize & load IDT
+    write_line("[IDT] Initializing Interrupt Descriptor Table");
+    auto& idt = IDTManager::instance();
+    idt.initialize();
+
+    // Install exception vectors 0-31
+    for (uint8_t vec = 0; vec < 32; ++vec) {
+        uint8_t ist = (vec == ExceptionVector::DOUBLE_FAULT) ? 1 : 0;
+        idt.set_gate(vec, isr_stub_table[vec], ist, IDTAttributes::INTERRUPT_GATE_RING0);
+    }
+    write_line("[IDT] CPU exception handlers installed: 0-31");
+
+    // Install hardware IRQ vectors 32-255 with distinct returning stubs
+    for (size_t vec = 32; vec < IDTManager::IDT_ENTRY_COUNT; ++vec) {
+        idt.set_gate(static_cast<uint8_t>(vec), irq_stub_table[vec - 32], 0, IDTAttributes::INTERRUPT_GATE_RING0);
+    }
+    write_line("[IDT] 256 descriptor gates populated");
+
+    // Load IDTR
+    idt.load();
+    write_line("[IDT] IDTR loaded successfully");
+    write_line("[EXCEPTION] Exception infrastructure initialized");
+    write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
+
+    return true;
+}
+
+} // namespace aryntra::arch::x86_64
+
+extern "C" [[noreturn]] void exception_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame) {
+    using namespace aryntra::kernel;
+    using namespace aryntra::kernel::serial;
+    using namespace aryntra::arch::x86_64;
+
+    write_line("");
+    write_line("================================");
+    write_line("       ARYNTRA EXCEPTION");
+    write_line("================================");
+    write_line("");
+
+    write_str("[EXCEPTION] ");
+    write_line(get_exception_name(frame->vector));
+    write_str("[EXCEPTION] Vector: ");
+    write_u64(frame->vector);
+    write_line("");
+
+    if (frame->vector == ExceptionVector::PAGE_FAULT) {
+        handle_page_fault_diagnostics(frame);
+    } else {
+        write_str("[EXCEPTION] Error Code: ");
+        write_hex64(frame->error_code);
+        write_line("");
+    }
+
+    write_str("[EXCEPTION] Instruction Pointer (RIP): ");
+    write_hex64(frame->rip);
+    write_line("");
+    write_str("[EXCEPTION] Code Segment (CS): ");
+    write_hex64(frame->cs);
+    write_line("");
+    write_str("[EXCEPTION] CPU Flags (RFLAGS): ");
+    write_hex64(frame->rflags);
+    write_line("");
+    write_str("[EXCEPTION] Stack Pointer (RSP): ");
+    write_hex64(frame->rsp);
+    write_line("");
+    write_str("[EXCEPTION] Stack Segment (SS): ");
+    write_hex64(frame->ss);
+    write_line("");
+    write_line("");
+
+    write_line("[EXCEPTION] Register State:");
+    dump_registers(frame);
+    write_line("");
+
+    panic("EXCEPTION", "Fatal CPU exception");
+}
+
+extern "C" void irq_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame) {
+    using namespace aryntra::arch::x86_64;
+
+    uint8_t vector = static_cast<uint8_t>(frame->vector);
+
+    // 1. Spurious Interrupt Handling (Vector 0xFF / 255):
+    //    Per Intel SDM Vol 3A, spurious interrupts MUST NOT be acknowledged with an EOI.
+    if (vector == apic::VectorAllocation::LAPIC_SPURIOUS) {
+        g_spurious_count++;
+        return;
+    }
+
+    // 2. Accounting
+    g_total_irq_count++;
+    g_irq_counts[vector]++;
+
+    // 3. Dispatch to registered handler if present
+    IrqHandler handler = g_irq_handlers[vector];
+    if (handler != nullptr) {
+        handler(frame);
+    }
+
+    // 4. Send End of Interrupt (EOI) to Local APIC
+    apic::LocalApic::instance().send_eoi();
+}
+
+========================================================================
+FILE: kernel\main.cpp
+========================================================================
+  (341 lines)
+// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.2)
+#include <stddef.h>
+#include <stdint.h>
+#include "include/boot_info.hpp"
+#include "include/panic.hpp"
+#include "include/serial.hpp"
+#include "include/memory/physical_memory.hpp"
+#include "include/memory/virtual_memory.hpp"
+#include "include/memory/kernel_heap.hpp"
+#include "include/arch/x86_64/interrupts.hpp"
+#include "include/arch/x86_64/cpu.hpp"
+#include "include/arch/x86_64/apic/local_apic.hpp"
+#include "include/arch/x86_64/apic/io_apic.hpp"
+#include "include/arch/x86_64/timer/lapic_timer.hpp"
+
+extern "C" int rust_runtime_prototype_add(int a, int b);
+
+// Freestanding compiler runtime support
+extern "C" void* memset(void* dest, int value, size_t count) {
+    auto* d = static_cast<uint8_t*>(dest);
+    for (size_t i = 0; i < count; ++i) {
+        d[i] = static_cast<uint8_t>(value);
+    }
+    return dest;
+}
+
+extern "C" void* memcpy(void* dest, const void* src, size_t count) {
+    auto* d = static_cast<uint8_t*>(dest);
+    const auto* s = static_cast<const uint8_t*>(src);
+    for (size_t i = 0; i < count; ++i) {
+        d[i] = s[i];
+    }
+    return dest;
+}
+
+extern "C" void* memmove(void* dest, const void* src, size_t count) {
+    auto* d = static_cast<uint8_t*>(dest);
+    const auto* s = static_cast<const uint8_t*>(src);
+    if (d < s) {
+        for (size_t i = 0; i < count; ++i) {
+            d[i] = s[i];
+        }
+    } else if (d > s) {
+        for (size_t i = count; i > 0; --i) {
+            d[i - 1] = s[i - 1];
+        }
+    }
+    return dest;
+}
+
+extern "C" int memcmp(const void* lhs, const void* rhs, size_t count) {
+    const auto* l = static_cast<const uint8_t*>(lhs);
+    const auto* r = static_cast<const uint8_t*>(rhs);
+    for (size_t i = 0; i < count; ++i) {
+        if (l[i] != r[i]) {
+            return (l[i] < r[i]) ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+namespace {
+
+void read_cpu_vendor(char out_vendor[13]) {
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    aryntra::arch::x86_64::cpu::cpuid(0, 0, eax, ebx, ecx, edx);
+    memcpy(&out_vendor[0], &ebx, sizeof(ebx));
+    memcpy(&out_vendor[4], &edx, sizeof(edx));
+    memcpy(&out_vendor[8], &ecx, sizeof(ecx));
+    out_vendor[12] = '\0';
+}
+
+void validate_boot_info(const aryntra::boot::BootInfo& info) {
+    using aryntra::kernel::panic;
+    if (!info.handoff_received) {
+        panic("BOOT_HANDOFF", "Bootloader handoff flag was not set");
+    }
+    if (!info.base_revision_supported) {
+        panic("BOOT_PROTOCOL", "Bootloader protocol base revision is unsupported");
+    }
+    if (info.kernel_stack_top == 0 || (info.kernel_stack_top & 0xF) != 0) {
+        panic("KERNEL_STACK", "Kernel stack pointer is missing or not 16-byte aligned");
+    }
+    if (!info.hhdm_present || info.hhdm_offset == 0) {
+        panic("BOOT_HHDM", "Higher-Half Direct Map (HHDM) response missing");
+    }
+    if (!info.memory_map_present || info.memory_map_entries == 0 || info.usable_memory_bytes == 0) {
+        panic("BOOT_MEMMAP", "Physical memory map missing or contains zero usable RAM");
+    }
+}
+
+} // namespace
+
+namespace aryntra::kernel {
+
+[[noreturn]] void kernel_main(const aryntra::boot::BootInfo& boot_info) {
+    // 1. Initialize early COM1 serial diagnostics
+    if (!serial::init()) {
+        halt_safe();
+    }
+
+    serial::write_line("");
+    serial::write_line("================================");
+    serial::write_line("         ARYNTRA OS");
+    serial::write_line("================================");
+    serial::write_line("");
+    serial::write_line("[INIT] Early diagnostics initialized");
+
+    // 2. Confirm kernel entry and CPU architecture state
+    serial::write_line("[KERNEL] Entry point reached");
+    serial::write_line("[KERNEL] Architecture: x86_64");
+
+    char cpu_vendor[13];
+    read_cpu_vendor(cpu_vendor);
+    serial::write_str("[KERNEL] CPU Vendor: ");
+    serial::write_line(cpu_vendor);
+
+    serial::write_str("[KERNEL] Owned stack top: ");
+    serial::write_hex64(boot_info.kernel_stack_top);
+    serial::write_line("");
+
+    // 3. Validate bootloader handoff information
+    serial::write_line("[BOOT] Bootloader handoff received");
+    if (boot_info.bootloader_info_present) {
+        serial::write_str("[BOOT] Bootloader: ");
+        serial::write_str(boot_info.bootloader_name);
+        serial::write_str(" ");
+        serial::write_line(boot_info.bootloader_version);
+    }
+
+    serial::write_line("[BOOT] Boot information located");
+    validate_boot_info(boot_info);
+
+    serial::write_str("[BOOT] HHDM offset: ");
+    serial::write_hex64(boot_info.hhdm_offset);
+    serial::write_line("");
+    serial::write_str("[BOOT] Memory map entries: ");
+    serial::write_u64(boot_info.memory_map_entries);
+    serial::write_str(" (Usable RAM: ");
+    serial::write_u64(boot_info.usable_memory_bytes / (1024 * 1024));
+    serial::write_line(" MiB)");
+    serial::write_line("[BOOT] Boot information validated");
+    serial::write_line("");
+
+    // 4. Runtime ABI check
+    serial::write_line("[INIT] Kernel initialization started");
+    int abi_check = rust_runtime_prototype_add(40, 2);
+    if (abi_check != 42) {
+        panic("RUNTIME_ABI", "Rust no_std runtime ABI verification failed");
+    }
+    serial::write_line("[INIT] Kernel initialization completed");
+    serial::write_line("");
+
+    // 5. Memory Subsystem Initialization (MS-02.3, MS-03.2)
+    serial::write_line("[MEMORY] Memory subsystem initialization started");
+    serial::write_line("");
+    serial::write_line("[MEMORY] Memory map received");
+    serial::write_line("[MEMORY] Memory regions classified");
+    serial::write_line("[MEMORY] Protected regions identified");
+    serial::write_line("");
+
+    // 5a. Initialize Physical Memory Manager (PMM)
+    auto& pmm = memory::PhysicalMemoryManager::instance();
+    if (!pmm.initialize(boot_info)) {
+        panic("PMM_INIT", "Physical Memory Manager initialization failed");
+    }
+
+    auto stats = pmm.statistics();
+    serial::write_line("[PMM] Physical memory manager initialized");
+    serial::write_line("[PMM] Frame size: 4096 bytes");
+    serial::write_str("[PMM] Total frames: ");
+    serial::write_u64(stats.total_frames);
+    serial::write_line("");
+    serial::write_str("[PMM] Usable frames: ");
+    serial::write_u64(stats.usable_frames);
+    serial::write_line("");
+    serial::write_str("[PMM] Free frames: ");
+    serial::write_u64(stats.free_frames);
+    serial::write_line("");
+
+    // Run PMM self-tests
+    if (!pmm.run_self_test()) {
+        panic("PMM_TEST", "Physical Memory Manager self-test failed");
+    }
+    serial::write_line("[PMM] Frame allocation test passed");
+    serial::write_line("[PMM] Frame release test passed");
+    serial::write_line("[PMM] Allocator integrity verified");
+    serial::write_line("");
+
+    // 5b. Initialize Virtual Memory Manager (VMM)
+    auto& vmm = memory::VirtualMemoryManager::instance();
+    if (!vmm.initialize(pmm)) {
+        panic("VMM_INIT", "Virtual Memory Manager initialization failed");
+    }
+    serial::write_line("[VMM] Existing paging environment inspected");
+    serial::write_line("[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)");
+    serial::write_line("[VMM] HHDM information validated");
+
+    // Inspect kernel mapping
+    uint64_t kernel_test_phys = 0;
+    if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+        panic("VMM_KERNEL_MAP", "Failed to translate higher-half kernel base mapping");
+    }
+    serial::write_line("[VMM] Kernel mapping inspection passed");
+
+    // Run VMM self-tests
+    if (!vmm.run_self_test()) {
+        panic("VMM_TEST", "Virtual Memory Manager mapping self-test failed");
+    }
+    serial::write_line("[VMM] Test mapping created");
+    serial::write_line("[VMM] Virtual-to-physical translation verified");
+    serial::write_line("[VMM] Mapping integrity verified");
+    serial::write_line("");
+
+    // 5c. Initialize Kernel Heap & Dynamic Allocator (MS-03.2)
+    serial::write_line("[HEAP] Kernel heap initialization started");
+    auto& heap = memory::KernelHeap::instance();
+    if (!heap.initialize(pmm, vmm)) {
+        panic("HEAP_INIT", "Kernel Heap & Allocator initialization failed");
+    }
+    serial::write_line("[HEAP] Backing pages acquired");
+    serial::write_line("[HEAP] Virtual mapping established");
+    serial::write_line("[HEAP] Free-list allocator initialized");
+    serial::write_line("[HEAP] Backing provider self-test passed");
+    serial::write_line("[HEAP] Allocator self-tests passed");
+
+    // Runtime allocation verification
+    void* demo_ptr = heap.allocate(128);
+    if (demo_ptr == nullptr) {
+        panic("HEAP_DEMO", "Runtime heap allocation failed");
+    }
+    auto* demo_buf = static_cast<uint8_t*>(demo_ptr);
+    demo_buf[0] = 0xDE;
+    demo_buf[127] = 0xAD;
+    if (demo_buf[0] != 0xDE || demo_buf[127] != 0xAD) {
+        panic("HEAP_DEMO", "Runtime heap payload integrity check failed");
+    }
+    if (!heap.deallocate(demo_ptr)) {
+        panic("HEAP_DEMO", "Runtime heap deallocation failed");
+    }
+    serial::write_line("[HEAP] Dynamic allocation demonstration verified");
+    serial::write_line("");
+
+    serial::write_line("[MEMORY] Memory subsystem initialization completed");
+    serial::write_line("");
+
+    // 6. CPU Descriptors & Exception Subsystem (MS-02.4)
+    serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization started");
+    serial::write_line("");
+    if (!arch::x86_64::initialize_descriptors()) {
+        panic("DESCRIPTORS_INIT", "CPU descriptor subsystem initialization failed");
+    }
+    serial::write_line("");
+    serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization completed");
+    serial::write_line("");
+
+    // 7. Interrupt Subsystem & Hardware Timers (MS-03.1)
+    serial::write_line("[INTERRUPTS] Hardware interrupt subsystem initialization started");
+    serial::write_line("");
+
+    // 7a. Local APIC Discovery & Initialization
+    if (!arch::x86_64::apic::LocalApic::is_supported()) {
+        panic("APIC_DETECT", "Local APIC not supported by CPU");
+    }
+    serial::write_line("[INTERRUPTS] Local APIC detected");
+
+    auto& lapic = arch::x86_64::apic::LocalApic::instance();
+    if (!lapic.initialize(vmm)) {
+        panic("APIC_INIT", "Local APIC initialization failed");
+    }
+    serial::write_str("[INTERRUPTS] Local APIC ID: ");
+    serial::write_u64(lapic.get_id());
+    serial::write_str(" (Version: ");
+    serial::write_hex64(lapic.get_version());
+    serial::write_line(")");
+    serial::write_line("[INTERRUPTS] Local APIC initialized");
+
+    // 7b. I/O APIC Discovery & Routing Configuration
+    auto& ioapic = arch::x86_64::apic::IoApic::instance();
+    if (!ioapic.initialize(vmm)) {
+        panic("IOAPIC_INIT", "I/O APIC initialization failed");
+    }
+    serial::write_str("[INTERRUPTS] I/O APIC ID: ");
+    serial::write_u64(ioapic.get_id());
+    serial::write_str(" (Max Redirection Entries: ");
+    serial::write_u64(ioapic.get_max_redirection_entries());
+    serial::write_line(")");
+    serial::write_line("[INTERRUPTS] I/O APIC discovered");
+    serial::write_line("[INTERRUPTS] IRQ routing configured");
+    serial::write_line("[INTERRUPTS] Dispatcher initialized");
+
+    // 7c. Local APIC Timer Configuration
+    auto& timer = arch::x86_64::timer::LapicTimer::instance();
+    if (!timer.initialize(lapic)) {
+        panic("TIMER_INIT", "Local APIC Timer initialization failed");
+    }
+    serial::write_line("[TIMER] Local APIC timer configured");
+    serial::write_line("[TIMER] Interrupt handler registered");
+
+    // 7d. Controlled Hardware Interrupt Enablement (sti)
+    serial::write_line("[INTERRUPTS] Enabling hardware interrupts (sti)");
+    arch::x86_64::cpu::sti();
+    serial::write_line("[INTERRUPTS] Interrupts enabled");
+    serial::write_line("");
+
+    // 7e. Observe periodic timer ticks outside ISR context
+    serial::write_line("[TIMER] Observing periodic hardware timer ticks...");
+    uint64_t last_observed_tick = 0;
+    while (timer.get_ticks() < 5) {
+        uint64_t current_ticks = timer.get_ticks();
+        if (current_ticks > last_observed_tick) {
+            last_observed_tick = current_ticks;
+            serial::write_str("[TIMER] Tick count: ");
+            serial::write_u64(last_observed_tick);
+            serial::write_line("");
+        }
+        arch::x86_64::cpu::pause();
+    }
+    serial::write_line("[TIMER] Periodic timer delivery verified");
+    serial::write_line("");
+
+    serial::write_line("[STATUS] Interrupt subsystem operational");
+    serial::write_line("[STATUS] Timer infrastructure operational");
+    serial::write_line("");
+
+#ifdef ARYNTRA_TEST_PAGE_FAULT
+    serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
+    volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
+    *bad_ptr = 0xCAFEBABE13374242ULL;
+#endif
+
+    // 8. Report final operational status and enter safe halt state
+    serial::write_line("[STATUS] Aryntra memory management operational");
+    serial::write_line("[STATUS] Aryntra kernel heap operational");
+    serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
+    serial::write_line("[STATUS] No scheduler available");
+    serial::write_line("[STATUS] System halted safely");
+    halt_safe();
+}
+
+} // namespace aryntra::kernel
+
+========================================================================
+EXTRACTED SUMMARY
+========================================================================
+
+--- Exception frame struct fields ---
+  // Aryntra OS - CPU Exception Frame Contract (MS-02.4)
+  // Normalized stack frame received by C++ exception dispatcher (176 bytes)
+  // Must exactly match the push order in interrupt_stubs.asm
+  struct [[gnu::packed]] ExceptionFrame {
+  // 1. General-purpose registers pushed by isr_common_stub (120 bytes)
+  // Pushed in order: RAX..R15, so R15 is at lowest address (TOS)
+  uint64_t r15;
+  uint64_t r14;
+  uint64_t r13;
+  uint64_t r12;
+  uint64_t r11;
+  uint64_t r10;
+  uint64_t r9;
+  uint64_t r8;
+  uint64_t rbp;
+  uint64_t rdi;
+  uint64_t rsi;
+  uint64_t rdx;
+  uint64_t rcx;
+  uint64_t rbx;
+  uint64_t rax;
+  // 2. Exception vector and normalized error code (16 bytes)
+  uint64_t vector;
+  uint64_t error_code;
+  // 3. Hardware-pushed exception frame (40 bytes)
+  uint64_t rip;
+  uint64_t cs;
+  uint64_t rflags;
+  uint64_t rsp;
+  uint64_t ss;
+  } // namespace aryntra::arch::x86_64
+  #endif // ARYNTRA_KERNEL_ARCH_X86_64_EXCEPTION_FRAME_HPP
+
+--- TSS struct fields ---
+  // Aryntra OS - Task State Segment (TSS) Interface (MS-02.4)
+  // Standard 64-bit x86-64 Task State Segment structure (104 bytes)
+  struct [[gnu::packed]] TSS {
+  uint32_t reserved0{0};
+  uint64_t rsp0{0};
+  uint64_t rsp1{0};
+  uint64_t rsp2{0};
+  uint64_t reserved1{0};
+  uint64_t ist[7]{0, 0, 0, 0, 0, 0, 0}; // ist[0] = IST1, ..., ist[6] = IST7
+  uint64_t reserved2{0};
+  uint16_t iomap_base{sizeof(TSS)}; // Offset to I/O bitmap (set to 104 to disable)
+  static_assert(sizeof(TSS) == 104, "64-bit TSS structure must be exactly 104 bytes");
+  uint64_t get_tss_address() const { return reinterpret_cast<uint64_t>(&m_tss); }
+  uint32_t get_tss_size() const { return sizeof(TSS); }
+  uint64_t get_double_fault_stack_top() const;
+  } // namespace aryntra::arch::x86_64
+  #endif // ARYNTRA_KERNEL_ARCH_X86_64_TSS_HPP
+
+--- GDT selectors / constants ---
+  // Aryntra OS - Global Descriptor Table (GDT) Interface (MS-02.4)
+  #define ARYNTRA_KERNEL_ARCH_X86_64_GDT_HPP
+  // Standard GDT Selector Offsets (TD-01)
+  constexpr uint16_t KERNEL_CODE_SELECTOR = 0x08; // Slot 1 (DPL=0, Code 64-bit)
+  constexpr uint16_t KERNEL_DATA_SELECTOR = 0x10; // Slot 2 (DPL=0, Data 64-bit)
+  constexpr uint16_t TSS_SELECTOR         = 0x18; // Slot 3-4 (DPL=0, TSS 64-bit)
+  struct [[gnu::packed]] GDTPointer {
+  // 5 entries: Null (0), Kernel Code (1), Kernel Data (2), TSS Low (3), TSS High (4)
+  static constexpr size_t GDT_ENTRY_COUNT = 5;
+  } // namespace aryntra::arch::x86_64
+  #endif // ARYNTRA_KERNEL_ARCH_X86_64_GDT_HPP
+
+--- main.cpp init sequence (function calls in order) ---
+  aryntra::arch::x86_64::cpu::cpuid(0, 0, eax, ebx, ecx, edx);
+  if (!serial::init()) {
+  serial::write_line("");
+  serial::write_line("================================");
+  serial::write_line("         ARYNTRA OS");
+  serial::write_line("================================");
+  serial::write_line("");
+  serial::write_line("[INIT] Early diagnostics initialized");
+  serial::write_line("[KERNEL] Entry point reached");
+  serial::write_line("[KERNEL] Architecture: x86_64");
+  serial::write_str("[KERNEL] CPU Vendor: ");
+  serial::write_line(cpu_vendor);
+  serial::write_str("[KERNEL] Owned stack top: ");
+  serial::write_hex64(boot_info.kernel_stack_top);
+  serial::write_line("");
+  serial::write_line("[BOOT] Bootloader handoff received");
+  serial::write_str("[BOOT] Bootloader: ");
+  serial::write_str(boot_info.bootloader_name);
+  serial::write_str(" ");
+  serial::write_line(boot_info.bootloader_version);
+  serial::write_line("[BOOT] Boot information located");
+  serial::write_str("[BOOT] HHDM offset: ");
+  serial::write_hex64(boot_info.hhdm_offset);
+  serial::write_line("");
+  serial::write_str("[BOOT] Memory map entries: ");
+  serial::write_u64(boot_info.memory_map_entries);
+  serial::write_str(" (Usable RAM: ");
+  serial::write_u64(boot_info.usable_memory_bytes / (1024 * 1024));
+  serial::write_line(" MiB)");
+  serial::write_line("[BOOT] Boot information validated");
+  serial::write_line("");
+  serial::write_line("[INIT] Kernel initialization started");
+  serial::write_line("[INIT] Kernel initialization completed");
+  serial::write_line("");
+  serial::write_line("[MEMORY] Memory subsystem initialization started");
+  serial::write_line("");
+  serial::write_line("[MEMORY] Memory map received");
+  serial::write_line("[MEMORY] Memory regions classified");
+  serial::write_line("[MEMORY] Protected regions identified");
+  serial::write_line("");
+  auto& pmm = memory::PhysicalMemoryManager::instance();
+  if (!pmm.initialize(boot_info)) {
+  auto stats = pmm.statistics();
+  serial::write_line("[PMM] Physical memory manager initialized");
+  serial::write_line("[PMM] Frame size: 4096 bytes");
+  serial::write_str("[PMM] Total frames: ");
+  serial::write_u64(stats.total_frames);
+  serial::write_line("");
+  serial::write_str("[PMM] Usable frames: ");
+  serial::write_u64(stats.usable_frames);
+  serial::write_line("");
+  serial::write_str("[PMM] Free frames: ");
+  serial::write_u64(stats.free_frames);
+  serial::write_line("");
+  if (!pmm.run_self_test()) {
+  serial::write_line("[PMM] Frame allocation test passed");
+  serial::write_line("[PMM] Frame release test passed");
+  serial::write_line("[PMM] Allocator integrity verified");
+  serial::write_line("");
+  auto& vmm = memory::VirtualMemoryManager::instance();
+  if (!vmm.initialize(pmm)) {
+  serial::write_line("[VMM] Existing paging environment inspected");
+  serial::write_line("[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)");
+  serial::write_line("[VMM] HHDM information validated");
+  if (!vmm.translate(0xFFFFFFFF80000000ULL, kernel_test_phys)) {
+  serial::write_line("[VMM] Kernel mapping inspection passed");
+  if (!vmm.run_self_test()) {
+  serial::write_line("[VMM] Test mapping created");
+  serial::write_line("[VMM] Virtual-to-physical translation verified");
+  serial::write_line("[VMM] Mapping integrity verified");
+  serial::write_line("");
+  serial::write_line("[HEAP] Kernel heap initialization started");
+  auto& heap = memory::KernelHeap::instance();
+  if (!heap.initialize(pmm, vmm)) {
+  serial::write_line("[HEAP] Backing pages acquired");
+  serial::write_line("[HEAP] Virtual mapping established");
+  serial::write_line("[HEAP] Free-list allocator initialized");
+  serial::write_line("[HEAP] Backing provider self-test passed");
+  serial::write_line("[HEAP] Allocator self-tests passed");
+  void* demo_ptr = heap.allocate(128);
+  if (!heap.deallocate(demo_ptr)) {
+  serial::write_line("[HEAP] Dynamic allocation demonstration verified");
+  serial::write_line("");
+  serial::write_line("[MEMORY] Memory subsystem initialization completed");
+  serial::write_line("");
+  serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization started");
+  serial::write_line("");
+  if (!arch::x86_64::initialize_descriptors()) {
+  serial::write_line("");
+  serial::write_line("[DESCRIPTORS] CPU descriptor subsystem initialization completed");
+  serial::write_line("");
+  serial::write_line("[INTERRUPTS] Hardware interrupt subsystem initialization started");
+  serial::write_line("");
+  if (!arch::x86_64::apic::LocalApic::is_supported()) {
+  serial::write_line("[INTERRUPTS] Local APIC detected");
+  auto& lapic = arch::x86_64::apic::LocalApic::instance();
+  if (!lapic.initialize(vmm)) {
+  serial::write_str("[INTERRUPTS] Local APIC ID: ");
+  serial::write_u64(lapic.get_id());
+  serial::write_str(" (Version: ");
+  serial::write_hex64(lapic.get_version());
+  serial::write_line(")");
+  serial::write_line("[INTERRUPTS] Local APIC initialized");
+  auto& ioapic = arch::x86_64::apic::IoApic::instance();
+  if (!ioapic.initialize(vmm)) {
+  serial::write_str("[INTERRUPTS] I/O APIC ID: ");
+  serial::write_u64(ioapic.get_id());
+  serial::write_str(" (Max Redirection Entries: ");
+  serial::write_u64(ioapic.get_max_redirection_entries());
+  serial::write_line(")");
+  serial::write_line("[INTERRUPTS] I/O APIC discovered");
+  serial::write_line("[INTERRUPTS] IRQ routing configured");
+  serial::write_line("[INTERRUPTS] Dispatcher initialized");
+  auto& timer = arch::x86_64::timer::LapicTimer::instance();
+  if (!timer.initialize(lapic)) {
+  serial::write_line("[TIMER] Local APIC timer configured");
+  serial::write_line("[TIMER] Interrupt handler registered");
+  serial::write_line("[INTERRUPTS] Enabling hardware interrupts (sti)");
+  arch::x86_64::cpu::sti();
+  serial::write_line("[INTERRUPTS] Interrupts enabled");
+  serial::write_line("");
+  serial::write_line("[TIMER] Observing periodic hardware timer ticks...");
+  while (timer.get_ticks() < 5) {
+  uint64_t current_ticks = timer.get_ticks();
+  serial::write_str("[TIMER] Tick count: ");
+  serial::write_u64(last_observed_tick);
+  serial::write_line("");
+  arch::x86_64::cpu::pause();
+  serial::write_line("[TIMER] Periodic timer delivery verified");
+  serial::write_line("");
+  serial::write_line("[STATUS] Interrupt subsystem operational");
+  serial::write_line("[STATUS] Timer infrastructure operational");
+  serial::write_line("");
+  serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
+  serial::write_line("[STATUS] Aryntra memory management operational");
+  serial::write_line("[STATUS] Aryntra kernel heap operational");
+  serial::write_line("[STATUS] Aryntra CPU descriptor subsystem operational");
+  serial::write_line("[STATUS] No scheduler available");
+  serial::write_line("[STATUS] System halted safely");
+
+--- ASM register push/pop sequence ---
+  push qword 0        ; Push dummy error code
+  push qword %1       ; Push vector number
+  push qword %1       ; Push vector number
+  push qword 0        ; Push dummy error code (normalizes ExceptionFrame layout)
+  push qword %1       ; Push vector number
+  push rax
+  push rbx
+  push rcx
+  push rdx
+  push rsi
+  push rdi
+  push rbp
+  push r8
+  push r9
+  push r10
+  push r11
+  push r12
+  push r13
+  push r14
+  push r15
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop r11
+  pop r10
+  pop r9
+  pop r8
+  pop rbp
+  pop rdi
+  pop rsi
+  pop rdx
+  pop rcx
+  pop rbx
+  pop rax
+  push rax
+  push rbx
+  push rcx
+  push rdx
+  push rsi
+  push rdi
+  push rbp
+  push r8
+  push r9
+  push r10
+  push r11
+  push r12
+  push r13
+  push r14
+  push r15
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop r11
+  pop r10
+  pop r9
+  pop r8
+  pop rbp
+  pop rdi
+  pop rsi
+  pop rdx
+  pop rcx
+  pop rbx
+  pop rax
+**********************
+Windows PowerShell transcript end
+End time: 20261217233732
+**********************
