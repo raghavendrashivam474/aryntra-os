@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 Aryntra OS — Build & Verification Orchestration Engine (MS-02.1, MS-02.2, MS-02.3, MS-02.4)
 Cross-platform build system for x86-64 freestanding prototype, bootable
@@ -243,6 +243,10 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
         ("kernel/arch/x86_64/apic/local_apic.cpp", "kernel_local_apic.o"),
         ("kernel/arch/x86_64/apic/io_apic.cpp", "kernel_io_apic.o"),
         ("kernel/arch/x86_64/timer/lapic_timer.cpp", "kernel_lapic_timer.o"),
+                ("kernel/execution/stack.cpp", "kernel_exec_stack.o"),
+        ("kernel/execution/task.cpp", "kernel_exec_task.o"),
+        ("kernel/execution/thread.cpp", "kernel_exec_thread.o"),
+        ("kernel/execution/registry.cpp", "kernel_exec_registry.o"),
         ("kernel/panic.cpp", "kernel_panic.o"),
         ("kernel/main.cpp", "kernel_main.o"),
     ]
@@ -633,7 +637,17 @@ REQUIRED_BOOT_MARKERS = [
     "[IDT] IDTR loaded successfully",
     "[EXCEPTION] Exception infrastructure initialized",
     "[STATUS] Aryntra memory management operational",
-    "[STATUS] Aryntra CPU descriptor subsystem operational",
+            "[STATUS] Aryntra CPU descriptor subsystem operational",
+        "[EXECMGR] Execution management initialization started",
+        "[EXECMGR] Task creation verified",
+        "[EXECMGR] Thread creation with dynamic stack verified",
+        "[EXECMGR] Stack bounds and 16-byte alignment verified",
+        "[EXECMGR] Thread-to-task ownership validated",
+        "[EXECMGR] Valid lifecycle state transitions verified",
+        "[EXECMGR] Invalid lifecycle transitions rejected",
+        "[EXECMGR] Transactional creation rollback on failure verified",
+        "[EXECMGR] Repeated create/destroy cycle stress test passed",
+        "[STATUS] Aryntra execution foundation operational",
     "[STATUS] System halted safely",
 ]
 
@@ -974,5 +988,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
 
 

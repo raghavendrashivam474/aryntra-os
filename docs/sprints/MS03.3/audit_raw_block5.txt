@@ -1,0 +1,566 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261217233838
+Username: DEVIL007\ragha
+RunAs User: DEVIL007\ragha
+Configuration Name: 
+Machine: DEVIL007 (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\ragha\AppData\Local\Programs\Microsoft VS Code\b0a88f1ae0\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 9080
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+--- FULL: kernel\include\arch\x86_64\cpu.hpp ---
+  (99 lines)
+// Aryntra OS - Low-Level x86-64 CPU Primitives & Control Instructions (MS-03.1)
+#ifndef ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+#define ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+#include <stdint.h>
+
+namespace aryntra::arch::x86_64::cpu {
+
+// --- Port I/O Primitives ---
+
+inline void outb(uint16_t port, uint8_t val) {
+    asm volatile("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint8_t inb(uint16_t port) {
+    uint8_t ret;
+    asm volatile("inb %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outw(uint16_t port, uint16_t val) {
+    asm volatile("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint16_t inw(uint16_t port) {
+    uint16_t ret;
+    asm volatile("inw %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void outl(uint16_t port, uint32_t val) {
+    asm volatile("outl %0, %1" : : "a"(val), "Nd"(port));
+}
+
+inline uint32_t inl(uint16_t port) {
+    uint32_t ret;
+    asm volatile("inl %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+inline void io_wait() {
+    // Port 0x80 is historically unused and safe for a ~1 microsecond I/O delay
+    outb(0x80, 0x00);
+}
+
+// --- Model Specific Register (MSR) Primitives ---
+
+inline uint64_t rdmsr(uint32_t msr) {
+    uint32_t low = 0;
+    uint32_t high = 0;
+    asm volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return (static_cast<uint64_t>(high) << 32) | static_cast<uint64_t>(low);
+}
+
+inline void wrmsr(uint32_t msr, uint64_t value) {
+    uint32_t low = static_cast<uint32_t>(value & 0xFFFFFFFF);
+    uint32_t high = static_cast<uint32_t>((value >> 32) & 0xFFFFFFFF);
+    asm volatile("wrmsr" : : "a"(low), "d"(high), "c"(msr));
+}
+
+// --- CPUID Primitive ---
+
+inline void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t& eax, uint32_t& ebx, uint32_t& ecx, uint32_t& edx) {
+    asm volatile("cpuid"
+                 : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                 : "a"(leaf), "c"(subleaf));
+}
+
+// --- Processor State & Interrupt Control Primitives ---
+
+inline void cli() {
+    asm volatile("cli" : : : "memory");
+}
+
+inline void sti() {
+    asm volatile("sti" : : : "memory");
+}
+
+inline void hlt() {
+    asm volatile("hlt" : : : "memory");
+}
+
+inline void pause() {
+    asm volatile("pause" : : : "memory");
+}
+
+inline uint64_t read_rflags() {
+    uint64_t rflags;
+    asm volatile("pushfq; popq %0" : "=r"(rflags) : : "memory");
+    return rflags;
+}
+
+inline bool are_interrupts_enabled() {
+    return (read_rflags() & (1ULL << 9)) != 0; // Bit 9 = IF (Interrupt Flag)
+}
+
+} // namespace aryntra::arch::x86_64::cpu
+
+#endif // ARYNTRA_KERNEL_ARCH_X86_64_CPU_HPP
+
+--- TSS manager API [kernel\include\arch\x86_64\tss.hpp] ---
+  uint32_t reserved0{0};
+  uint64_t rsp0{0};
+  uint64_t rsp1{0};
+  uint64_t rsp2{0};
+  uint64_t reserved1{0};
+  uint64_t ist[7]{0, 0, 0, 0, 0, 0, 0}; // ist[0] = IST1, ..., ist[6] = IST7
+  uint64_t reserved2{0};
+  class TSSManager {
+  public:
+  static TSSManager& instance();
+  void initialize();
+  void load();
+  uint64_t get_tss_address() const { return reinterpret_cast<uint64_t>(&m_tss); }
+  uint32_t get_tss_size() const { return sizeof(TSS); }
+  uint64_t get_double_fault_stack_top() const;
+  bool is_initialized() const { return m_initialized; }
+  private:
+  bool m_initialized{false};
+
+--- tss.cpp DF-stack + rsp0 [kernel\arch\x86_64\tss.cpp] ---
+  // External kernel boot stack declared in boot/entry.asm
+  extern "C" uint8_t kernel_boot_stack_top;
+  // Dedicated, statically-reserved 16 KiB double-fault stack (16-byte aligned)
+  constexpr size_t DOUBLE_FAULT_STACK_SIZE = 16384; // 16 KiB
+  alignas(16) uint8_t g_double_fault_stack[DOUBLE_FAULT_STACK_SIZE];
+  static TSSManager s_instance;
+  uint64_t TSSManager::get_double_fault_stack_top() const {
+  return reinterpret_cast<uint64_t>(&g_double_fault_stack[DOUBLE_FAULT_STACK_SIZE]);
+  void TSSManager::initialize() {
+  // 1. Configure RSP0 from existing kernel stack symbol
+  m_tss.rsp0 = reinterpret_cast<uint64_t>(&kernel_boot_stack_top);
+  m_tss.ist[0] = get_double_fault_stack_top();
+  m_tss.iomap_base = static_cast<uint16_t>(sizeof(TSS));
+  sizeof(TSS) - 1
+  m_initialized = true;
+  void TSSManager::load() {
+
+--- interrupts.hpp decls [kernel\include\arch\x86_64\interrupts.hpp] ---
+  using IrqHandler = void (*)(const ExceptionFrame* frame);
+  bool initialize_descriptors();
+  bool register_irq_handler(uint8_t vector, IrqHandler handler);
+  bool unregister_irq_handler(uint8_t vector);
+  uint64_t get_irq_count(uint8_t vector);
+  uint64_t get_total_irq_count();
+  uint64_t get_spurious_irq_count();
+  const char* get_exception_name(uint64_t vector);
+  extern "C" [[noreturn]] void exception_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
+  extern "C" void irq_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame);
+
+--- idt.hpp decls [kernel\include\arch\x86_64\idt.hpp] ---
+  struct [[gnu::packed]] IDTGate {
+  struct [[gnu::packed]] IDTPointer {
+  constexpr uint8_t INTERRUPT_GATE_RING0 = 0x8E; // Present, Ring 0, 64-bit Interrupt Gate
+  constexpr uint8_t TRAP_GATE_RING0      = 0x8F; // Present, Ring 0, 64-bit Trap Gate
+  class IDTManager {
+  static IDTManager& instance();
+  static constexpr size_t IDT_ENTRY_COUNT = 256;
+  void initialize();
+  void set_gate(uint8_t vector, uint64_t handler_addr, uint8_t ist = 0, uint8_t type_attr = IDTAttributes::INTERRUPT_GATE_RING0);
+  void load();
+  bool is_initialized() const { return m_initialized; }
+  IDTGate m_gates[IDT_ENTRY_COUNT]{};
+  bool m_initialized{false};
+
+--- HEAD(130): kernel\arch\x86_64\interrupt_stubs.asm ---
+  (214 lines total, showing first 130)
+; Aryntra OS - CPU Exception & Hardware IRQ Assembly Entry Stubs (MS-02.4, MS-03.1)
+; Normalizes CPU exception entry, handles error code variance, generates
+; dedicated returning stubs for hardware IRQ vectors 32-255, preserves
+; general-purpose registers, enforces System V AMD64 stack alignment, and
+; bridges execution into C++ exception and IRQ dispatchers.
+
+bits 64
+default rel
+
+extern exception_dispatcher
+extern irq_dispatcher
+
+section .text
+
+; ---------------------------------------------------------------------------
+; Macros for CPU Exceptions (Vectors 0-31)
+; ---------------------------------------------------------------------------
+
+; Macro for exceptions that DO NOT push an error code (pushes dummy 0)
+%macro ISR_NOERRCODE 1
+global isr_stub_%1
+isr_stub_%1:
+    push qword 0        ; Push dummy error code
+    push qword %1       ; Push vector number
+    jmp isr_common_stub
+%endmacro
+
+; Macro for exceptions that DO push an error code
+%macro ISR_ERRCODE 1
+global isr_stub_%1
+isr_stub_%1:
+    ; CPU already pushed error code
+    push qword %1       ; Push vector number
+    jmp isr_common_stub
+%endmacro
+
+; CPU Exception Vectors 0-31
+ISR_NOERRCODE 0   ; #DE Divide Error
+ISR_NOERRCODE 1   ; #DB Debug
+ISR_NOERRCODE 2   ; NMI Non-Maskable Interrupt
+ISR_NOERRCODE 3   ; #BP Breakpoint
+ISR_NOERRCODE 4   ; #OF Overflow
+ISR_NOERRCODE 5   ; #BR Bound Range Exceeded
+ISR_NOERRCODE 6   ; #UD Invalid Opcode
+ISR_NOERRCODE 7   ; #NM Device Not Available
+ISR_ERRCODE   8   ; #DF Double Fault (Pushes 0)
+ISR_NOERRCODE 9   ; Coprocessor Segment Overrun
+ISR_ERRCODE   10  ; #TS Invalid TSS
+ISR_ERRCODE   11  ; #NP Segment Not Present
+ISR_ERRCODE   12  ; #SS Stack-Segment Fault
+ISR_ERRCODE   13  ; #GP General Protection Fault
+ISR_ERRCODE   14  ; #PF Page Fault
+ISR_NOERRCODE 15  ; Reserved
+ISR_NOERRCODE 16  ; #MF x87 Floating-Point Exception
+ISR_ERRCODE   17  ; #AC Alignment Check
+ISR_NOERRCODE 18  ; #MC Machine Check
+ISR_NOERRCODE 19  ; #XM SIMD Floating-Point Exception
+ISR_NOERRCODE 20  ; #VE Virtualization Exception
+ISR_ERRCODE   21  ; #CP Control Protection Exception
+ISR_NOERRCODE 22  ; Reserved
+ISR_NOERRCODE 23  ; Reserved
+ISR_NOERRCODE 24  ; Reserved
+ISR_NOERRCODE 25  ; Reserved
+ISR_NOERRCODE 26  ; Reserved
+ISR_NOERRCODE 27  ; Reserved
+ISR_NOERRCODE 28  ; #HV Hypervisor Injection Exception
+ISR_ERRCODE   29  ; #VC VMM Communication Exception
+ISR_ERRCODE   30  ; #SX Security Exception
+ISR_NOERRCODE 31  ; Reserved
+
+; ---------------------------------------------------------------------------
+; Macros for Hardware IRQs (Vectors 32-255)
+; ---------------------------------------------------------------------------
+
+%macro IRQ_STUB 1
+global irq_stub_%1
+irq_stub_%1:
+    push qword 0        ; Push dummy error code (normalizes ExceptionFrame layout)
+    push qword %1       ; Push vector number
+    jmp irq_common_stub
+%endmacro
+
+; Generate IRQ Stubs 32-255 (224 distinct entry points)
+%assign i 32
+%rep 224
+    IRQ_STUB i
+%assign i i+1
+%endrep
+
+; ---------------------------------------------------------------------------
+; Common Assembly Bridge to C++ Exception Dispatcher (Non-Returning)
+; ---------------------------------------------------------------------------
+isr_common_stub:
+    ; 1. Preserve all 15 general-purpose registers
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+
+    ; 2. Enforce System V AMD64 ABI invariants:
+    ;    - Direction flag DF must be cleared
+    ;    - RDI = 1st parameter (pointer to ExceptionFrame at RSP)
+    cld
+    mov rdi, rsp
+
+    ; 3. Call C++ exception dispatcher (terminal)
+    call exception_dispatcher
+
+    ; 4. Fallback recovery path if dispatcher ever returns:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rbp
+    pop rdi
+
+--- exception_frame size asserts [kernel\include\arch\x86_64\exception_frame.hpp] ---
+  // Normalized stack frame received by C++ exception dispatcher (176 bytes)
+  // 1. General-purpose registers pushed by isr_common_stub (120 bytes)
+  // 3. Hardware-pushed exception frame (40 bytes)
+  static_assert(sizeof(ExceptionFrame) == 176, "ExceptionFrame must be exactly 176 bytes");
+  static_assert(offsetof(ExceptionFrame, r15) == 0, "ExceptionFrame.r15 offset mismatch");
+  static_assert(offsetof(ExceptionFrame, rax) == 112, "ExceptionFrame.rax offset mismatch");
+  static_assert(offsetof(ExceptionFrame, vector) == 120, "ExceptionFrame.vector offset mismatch");
+  static_assert(offsetof(ExceptionFrame, error_code) == 128, "ExceptionFrame.error_code offset mismatch");
+  static_assert(offsetof(ExceptionFrame, rip) == 136, "ExceptionFrame.rip offset mismatch");
+  static_assert(offsetof(ExceptionFrame, cs) == 144, "ExceptionFrame.cs offset mismatch");
+  static_assert(offsetof(ExceptionFrame, rflags) == 152, "ExceptionFrame.rflags offset mismatch");
+  static_assert(offsetof(ExceptionFrame, rsp) == 160, "ExceptionFrame.rsp offset mismatch");
+  static_assert(offsetof(ExceptionFrame, ss) == 168, "ExceptionFrame.ss offset mismatch");
+
+--- boot_info fields [kernel\include\boot_info.hpp] ---
+  enum class MemoryType : uint32_t {
+  struct MemoryRegion {
+  uint64_t base;
+  uint64_t length;
+  constexpr uint64_t MAX_BOOT_MEMORY_REGIONS = 128;
+  struct BootInfo {
+  bool handoff_received;
+  bool base_revision_supported;
+  bool bootloader_info_present;
+  bool hhdm_present;
+  uint64_t hhdm_offset;
+  bool memory_map_present;
+  uint64_t memory_map_entries;
+  uint64_t usable_memory_bytes;
+  uint64_t kernel_stack_top;
+  const MemoryRegion* memory_map;
+
+--- F1. tests/ inventory ---
+  tests\.gitkeep
+
+--- F2. build.py CLI ---
+  [add_argument / subcommand lines]
+  def main():
+  parser.add_argument(
+  choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "run", "run-uefi", "debug", "clean"],
+  parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose execution output")
+
+  [--help output]
+usage: build.py [-h]
+                [--target {all,asm,cpp,rust,link,kernel,image,verify,boot-verify,uefi-verify,exception-verify,run,run-uefi,debug,clean}]
+                [--verbose]
+
+Aryntra OS Build & Verification Orchestration Engine (MS-02.1 - MS-02.4)
+
+options:
+  -h, --help            show this help message and exit
+  --target {all,asm,cpp,rust,link,kernel,image,verify,boot-verify,uefi-verify,exception-verify,run,run-uefi,debug,clean}
+                        Target subsystem to build or execute
+  --verbose, -v         Enable verbose execution output
+
+--- FULL: docs\sprints\MS03.2\known_limitations.md ---
+  (56 lines)
+# MS-03.2 Known Limitations & Technical Debt Register
+
+**Milestone:** MS-03.2 — Kernel Heap & Dynamic Memory Allocator
+**Status:** ACTIVE REGISTER
+**Date:** 2025-02-18
+
+This document records architectural limitations, technical debt, and deferred requirements identified during Milestone MS-03.2.
+
+---
+
+## 1. Upstream Technical Debt (Inherited)
+
+### DEBT-01: PMM Bitmap Sizing from `highest_address` (WP-07)
+* **Location:** `kernel/memory/physical_memory.cpp:115-121`
+* **Description:** The physical memory manager calculates bitmap byte capacity based on `highest_address / PAGE_SIZE / 8`, covering the entire physical address range up to the highest memory descriptor rather than only the sum of usable RAM spans.
+* **Impact:** In sparse physical address maps with memory-mapped I/O or high device registers, the PMM bitmap allocates more management frames than strictly required for usable RAM.
+* **Resolution Plan:** Tracked for remediation during future memory management optimization sprints (post MS-04).
+
+### DEBT-02: VMM Intermediate Page Table Reclamation (WP-07)
+* **Location:** `kernel/memory/virtual_memory.cpp:125-144` (`unmap_page`)
+* **Description:** When virtual pages are unmapped via `unmap_page()`, the active Page Table Entry (PTE) is cleared and invalidated (`invlpg`), but parent paging tables (Page Tables, Page Directories, Page Directory Pointer Tables) are not inspected or freed if they become completely empty.
+* **Impact:** Long-lived unmapping patterns leave empty intermediate paging structures allocated in physical memory.
+* **Resolution Plan:** Implement reference-counted intermediate table tracking when process address space destruction is introduced in user-space milestones.
+
+### DEBT-03: VMM `map_page` Partial-Failure Rollback
+* **Location:** `kernel/memory/virtual_memory.cpp:88-120`
+* **Description:** If `map_page()` allocates a new intermediate page directory/table from PMM and a subsequent level allocation or mapping step fails, the intermediate table frame is not freed and remains linked into the active page table tree.
+* **Impact:** Benign under normal operation; causes minor frame leakage only during unrecoverable physical memory exhaustion.
+
+---
+
+## 2. Heap Subsystem Limitations (MS-03.2)
+
+### LIMIT-01: Virtual Address Monotonic Advance on Region Release
+* **Location:** `kernel/memory/kernel_heap.cpp:182-230` (`release_region`)
+* **Description:** When an allocated `HeapRegion` is completely released back to the backing provider (pages unmapped and physical frames returned to PMM), `m_current_vaddr` is not rewound.
+* **Impact:** The virtual address span formerly occupied by the released region is not immediately reused by subsequent `allocate_region()` calls. The allocator monotonically claims virtual address space up to `HEAP_VIRTUAL_CEILING` (1 GiB span = 262,144 4 KiB pages).
+* **Mitigation:** In the current single-process early kernel, the 1 GiB reservation ceiling is more than sufficient. A virtual address span manager (VMA list or buddy tree) will be introduced in MS-04 when task virtual address spaces are implemented.
+
+### LIMIT-02: Single-Core Concurrency & Non-Reentrancy Assumption
+* **Location:** `kernel/memory/kernel_heap.cpp`
+* **Description:** `KernelHeap` contains no internal spinlocks, mutexes, or interrupt-disable guards.
+* **Invariants Enforced:**
+1. The heap is initialized in early single-core boot prior to `sti`.
+2. Hardware interrupt service routines (ISRs) and the APIC timer handler strictly obey the **zero-allocation rule** (no `kmalloc`/`kfree` within interrupt context).
+* **Future Requirement:** Spinlock-protected heap operations or per-CPU slab allocators must be introduced prior to Symmetric Multiprocessing (SMP) bring-up.
+
+### LIMIT-03: `PageFlags::NO_EXECUTE` Deferred
+* **Location:** `kernel/memory/kernel_heap.cpp:115`
+* **Description:** Heap backing pages are mapped with `PageFlags::WRITABLE` (`PRESENT` is implicitly added by `map_page`). `PageFlags::NO_EXECUTE` (bit 63) is not enabled.
+* **Rationale:** Full validation of `EFER.NXE` (No-Execute Enable) bit across all bootloader handoff modes is scheduled for a dedicated security-hardening milestone.
+
+### LIMIT-04: No Global C++ `new` / `delete` Overloads
+* **Location:** `kernel/include/memory/kernel_heap.hpp`
+* **Description:** Global `operator new` and `operator delete` are intentionally not declared or overridden in MS-03.2. Kernel code must explicitly call `aryntra::memory::kmalloc()` / `kfree()` or `KernelHeap::instance().allocate()` / `deallocate()`.
+* **Rationale:** Prevents accidental implicit allocations in non-heap-ready compilation units or ISR contexts.
+
+--- HEAD(60): docs\sprints\MS03.2\verification_report.md ---
+  (114 lines total, showing first 60)
+# MS-03.2 Verification Report: Kernel Heap & Dynamic Memory Allocator
+
+**Milestone:** MS-03.2 — Kernel Heap & Dynamic Memory Allocator
+**Status:** COMPLETE / VERIFIED
+**Date:** 2025-02-18
+**Target:** x86-64 Freestanding (Clang++ 19 / ld.lld / NASM / Limine 8.7.0 / QEMU 9.x)
+
+---
+
+## 1. Executive Summary
+
+Milestone MS-03.2 delivers a two-layer, page-backed dynamic memory allocator for the Aryntra operating system kernel. The subsystem operates in canonical higher-half virtual address space at PML4 slot 320 (`0xFFFFA00000000000`–`0xFFFFA00040000000`, 1 GiB reservation ceiling) with zero collisions against existing HHDM, kernel image, APIC MMIO, or scratch regions.
+
+Verification was performed through deterministic in-kernel unit/stress tests, serial marker validation, BIOS boot verification, UEFI (OVMF) boot verification, and controlled Page Fault (`#PF`) regression testing.
+
+---
+
+## 2. Test Suites & Verification Results
+
+### 2.1 Layer 1: Backing Provider Self-Test (`run_backing_self_test`)
+* **Objective:** Validate on-demand physical frame allocation from PMM, dynamic page table mapping via VMM, memory write/read integrity, virtual-to-physical translation consistency, and complete reverse-order frame release and unmapping.
+* **Checks:**
+  1. Region allocation of 2 MiB usable payload capacity (`allocate_region(HEAP_REGION_MIN_SIZE)`).
+  2. Header validation (`magic == HEAP_REGION_MAGIC`, `page_count >= 512`, `usable_size >= 1 MiB`).
+  3. Memory pattern write/read canaries across boundaries:
+     - Start: `0x1122334455667788`
+     - Mid: `0xAABBCCDDEEFF0011`
+     - End: `0xCAFEBABEDEADBEEF`
+  4. VMM translation verification against intrusive frame ledger (`translate(virtual_base) == ledger[0]`).
+  5. Region release (`release_region()`) and subsequent translation non-existence check (`translate(usable_start)` returns `false`).
+* **Result:** **PASSED** (`[HEAP] Backing provider self-test passed`).
+
+### 2.2 Layer 2: Allocator Self-Test (`run_allocator_self_test`)
+* **Objective:** Validate free-list allocation, boundary-tag integrity, block splitting, custom alignment, double-free rejection, reuse, and bidirectional coalescing.
+* **Checks:**
+  1. **Zero-size rejection:** `allocate(0) == nullptr`.
+  2. **Invalid alignment rejection:** `allocate(64, 15) == nullptr` (non-power-of-two rejected).
+  3. **Ceiling overflow rejection:** `allocate((CEILING - BASE) + 1) == nullptr`.
+  4. **Multi-size allocations:** `allocate(32)`, `allocate(256)`, `allocate(1024)` returning distinct 16-byte aligned pointers with data canaries `0xAA+i`, `0xBB+i`, `0xCC+i`.
+  5. **Custom alignment:** `allocate(128, 256)` returning 256-byte aligned pointer.
+  6. **Double-free prevention:** `deallocate(p2)` returns `true`; immediate second `deallocate(p2)` returns `false`.
+  7. **Block reuse:** `allocate(200)` reuses freed block without errors.
+  8. **Bidirectional coalescing:** Sequential allocations `A`, `B`, `C` (128 bytes each); deallocating in order `B`, `A`, `C` coalesces into a contiguous block capable of satisfying `allocate(300)`.
+* **Result:** **PASSED** (`[HEAP] Allocator self-tests passed`).
+
+### 2.3 Runtime Integration Demo (`kernel/main.cpp`)
+* **Objective:** Validate live dynamic allocation, memory modification, canary verification, and safe deallocation during early boot.
+* **Checks:**
+  - Allocate 128 bytes via `heap.allocate(128)`.
+  - Set canaries `buf[0] = 0xDE`, `buf[127] = 0xAD`.
+  - Validate canaries and deallocate.
+* **Result:** **PASSED** (`[HEAP] Dynamic allocation demonstration verified`).
+
+---
+
+## 3. System-Level Verification Evidence
+
+### 3.1 BIOS Boot Verification
+* Command: `python tools/build.py`
+* Result: **PASSED** (45/45 serial markers verified).
+
+--- HEAD(60): docs\architecture\OVERVIEW.md ---
+  (85 lines total, showing first 60)
+# Aryntra OS — Architecture & Roadmap Overview
+
+Aryntra OS is an experimental, capability-oriented microkernel operating system for x86-64 architecture.
+
+## Roadmap & Milestone Status
+
+| Milestone | Name | Focus | Status |
+|---|---|---|---|
+| **M-00** | Environment & Workspace Baseline | Toolchain, directory structure, governance | **Completed** (`v-M-00`) |
+| **M-01** | Multi-Language Runtime Prototype | NASM, Clang++, Rust freestanding linking | **Completed** (`v-M-01`) |
+| **MS-02.1** | Boot-to-Kernel Execution | Limine BIOS boot, higher-half ELF64 entry, BootInfo contract | **Completed** (`v-M-02.1`) |
+| **MS-02.2** | UEFI Boot Validation | Dual BIOS/UEFI boot parity, OVMF validation, automated CI | **Completed** (`v-M-02.2`) |
+| **MS-02.3** | Physical & Virtual Memory Management | PMM (bitmap frame allocator), VMM (4-level paging, HHDM mappings) | **Completed** (`v-M-02.3`) |
+| **MS-02.4** | CPU Descriptors & Exception Handling | GDT, TSS, IDT, ISRs, early fault triage | **Completed** (`v-M-02.4`) |
+| **MS-03.1** | Interrupt & Timer Infrastructure | LAPIC, IOAPIC routing, IRQ dispatch, LAPIC timer | **Completed** (`v-M-03.1`) |
+
+## Boot Architecture (MS-02.1 - MS-02.3)
+
+```text
+    Legacy BIOS (SeaBIOS)                 UEFI (OVMF/EDK2)
+             │                                   │
+             ▼                                   ▼
+    Limine Stage 1 (MBR)             Limine EFI (BOOTX64.EFI)
+             │                                   │
+             └─────────────────┬─────────────────┘
+                               │
+                               ▼
+               Limine Protocol Engine (v8.7.0)
+                               │
+                 Higher-Half ELF64 Kernel
+                 build/aryntra_kernel.elf
+                               │
+                               ▼
+             Kernel Entry Point (boot/entry.asm)
+                               │
+                               ▼
+             Boot Handoff (boot/handoff.cpp)
+             (Translates Limine data -> BootInfo)
+                               │
+                               ▼
+             Kernel Operational (kernel/main.cpp)
+             [COM1 Diagnostics, PMM Frames, VMM Paging, Safe Halt]
+```
+
+## Memory Management Architecture (MS-02.3)
+```text
+BootInfo.memory_map (normalized MemoryRegion array, up to 128 entries)
+        |
+        v
+PhysicalMemoryManager (PMM) - kernel/memory/physical_memory.cpp
+  - 4 KiB bitmap frame allocator (default-deny initialization)
+  - Protects: frame 0, kernel image/stack, PMM bitmap metadata,
+    KernelAndModules regions, and all non-Usable memory
+        |
+        |  allocate_frame() / release_frame()
+        v
+VirtualMemoryManager (VMM) - kernel/memory/virtual_memory.cpp
+  - Attaches to the active CR3 PML4 (Limine-provided, preserved)
+  - translate(): 4-level walk incl. 1 GiB / 2 MiB huge pages
+  - map_page()/unmap_page(): PMM-backed table frames + invlpg
+
+--- H. QEMU re-probe ---
+  STILL MISSING - install before Block 6 (verification run).
+**********************
+Windows PowerShell transcript end
+End time: 20261217233840
+**********************

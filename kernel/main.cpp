@@ -12,6 +12,7 @@
 #include "include/arch/x86_64/apic/local_apic.hpp"
 #include "include/arch/x86_64/apic/io_apic.hpp"
 #include "include/arch/x86_64/timer/lapic_timer.hpp"
+#include "include/execution/registry.hpp"
 
 extern "C" int rust_runtime_prototype_add(int a, int b);
 
@@ -316,7 +317,17 @@ namespace aryntra::kernel {
         }
         arch::x86_64::cpu::pause();
     }
-    serial::write_line("[TIMER] Periodic timer delivery verified");
+        serial::write_line("[TIMER] Periodic timer delivery verified");
+    serial::write_line("");
+
+    // 8. Execution Subsystem Foundation Self-Tests (MS-03.3)
+    auto& exec_registry = execution::ExecutionRegistry::instance();
+    if (!exec_registry.initialize()) {
+        panic("EXECMGR_INIT", "Execution registry initialization failed");
+    }
+    if (!exec_registry.run_self_test()) {
+        panic("EXECMGR_TEST", "Execution subsystem self-test failed");
+    }
     serial::write_line("");
 
     serial::write_line("[STATUS] Interrupt subsystem operational");
@@ -339,3 +350,4 @@ namespace aryntra::kernel {
 }
 
 } // namespace aryntra::kernel
+

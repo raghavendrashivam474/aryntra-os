@@ -1,0 +1,561 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261217233633
+Username: DEVIL007\ragha
+RunAs User: DEVIL007\ragha
+Configuration Name: 
+Machine: DEVIL007 (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\ragha\AppData\Local\Programs\Microsoft VS Code\b0a88f1ae0\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 9080
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+========================================================================
+FILE: kernel\include\memory\memory_types.hpp
+========================================================================
+  (50 lines)
+// Aryntra OS - Memory Subsystem Common Types and Constants (MS-02.3)
+
+#ifndef ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+#define ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+
+namespace aryntra::memory {
+
+constexpr uint64_t PAGE_SIZE = 4096;
+constexpr uint64_t PAGE_MASK = PAGE_SIZE - 1;
+
+constexpr inline uint64_t align_down(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+    return addr & ~(alignment - 1);
+}
+
+constexpr inline uint64_t align_up(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+    return (addr + alignment - 1) & ~(alignment - 1);
+}
+
+constexpr inline bool is_aligned(uint64_t addr, uint64_t alignment = PAGE_SIZE) {
+    return (addr & (alignment - 1)) == 0;
+}
+
+struct MemoryStats {
+    uint64_t total_frames;
+    uint64_t usable_frames;
+    uint64_t allocated_frames;
+    uint64_t free_frames;
+    uint64_t reserved_frames;
+};
+
+// Page Table Flags (x86-64 standard 4-level paging)
+namespace PageFlags {
+    constexpr uint64_t PRESENT        = 1ULL << 0;
+    constexpr uint64_t WRITABLE       = 1ULL << 1;
+    constexpr uint64_t USER           = 1ULL << 2;
+    constexpr uint64_t WRITE_THROUGH  = 1ULL << 3;
+    constexpr uint64_t NO_CACHE       = 1ULL << 4;
+    constexpr uint64_t ACCESSED       = 1ULL << 5;
+    constexpr uint64_t DIRTY          = 1ULL << 6;
+    constexpr uint64_t HUGE_PAGE      = 1ULL << 7;
+    constexpr uint64_t GLOBAL         = 1ULL << 8;
+    constexpr uint64_t NO_EXECUTE     = 1ULL << 63;
+}
+
+} // namespace aryntra::memory
+
+#endif // ARYNTRA_KERNEL_MEMORY_TYPES_HPP
+
+========================================================================
+FILE: kernel\include\memory\kernel_heap.hpp
+========================================================================
+  (138 lines)
+// Aryntra OS - Kernel Heap & Dynamic Allocator Contract (MS-03.2 / ADR-0004)
+#ifndef ARYNTRA_KERNEL_HEAP_HPP
+#define ARYNTRA_KERNEL_HEAP_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+#include "memory_types.hpp"
+#include "physical_memory.hpp"
+#include "virtual_memory.hpp"
+
+namespace aryntra::memory {
+
+// Canonical virtual address space reservation for kernel heap (PML4 Index 320)
+constexpr uint64_t HEAP_VIRTUAL_BASE    = 0xFFFFA00000000000ULL;
+constexpr uint64_t HEAP_VIRTUAL_CEILING = 0xFFFFA00040000000ULL; // 1 GiB reservation ceiling
+constexpr uint64_t HEAP_REGION_MIN_SIZE = 2 * 1024 * 1024;      // 2 MiB minimum region increment
+constexpr uint32_t HEAP_REGION_MAGIC    = 0x41524852;            // "ARHR" (Aryntra Heap Region)
+
+// Boundary-tag block constants
+constexpr uint32_t HEAP_BLOCK_ALLOC_MAGIC = 0x41525948;          // "ARYH" (Allocated Block)
+constexpr uint32_t HEAP_BLOCK_FREE_MAGIC  = 0x46524545;          // "FREE" (Free Block)
+constexpr uint32_t HEAP_BLOCK_FLAG_ALLOC  = 1U << 0;             // Bit 0 = Allocated
+constexpr size_t   HEAP_MIN_ALIGNMENT     = 16;                  // Minimum 16-byte alignment
+
+struct HeapStats {
+    size_t total_bytes{0};
+    size_t allocated_bytes{0};
+    size_t free_bytes{0};
+    size_t free_blocks{0};
+    size_t allocated_blocks{0};
+    size_t largest_free_block{0};
+    size_t region_count{0};
+};
+
+// Intrusive Boundary-Tag Block Header (32 bytes, 16-byte aligned)
+struct alignas(16) HeapBlockHeader {
+    uint32_t magic;              // HEAP_BLOCK_ALLOC_MAGIC or HEAP_BLOCK_FREE_MAGIC
+    uint32_t flags;              // HEAP_BLOCK_FLAG_ALLOC or 0
+    uint64_t payload_size;       // Usable byte count following this header
+    uint64_t prev_physical_size; // Payload size of physically preceding block (0 if first in region)
+    uint64_t reserved;           // Reserved padding maintaining 32-byte header size
+
+    bool is_allocated() const { return (flags & HEAP_BLOCK_FLAG_ALLOC) != 0; }
+    void mark_allocated() {
+        magic = HEAP_BLOCK_ALLOC_MAGIC;
+        flags |= HEAP_BLOCK_FLAG_ALLOC;
+    }
+    void mark_free() {
+        magic = HEAP_BLOCK_FREE_MAGIC;
+        flags &= ~HEAP_BLOCK_FLAG_ALLOC;
+    }
+};
+
+static_assert(sizeof(HeapBlockHeader) == 32, "HeapBlockHeader must be exactly 32 bytes");
+
+// Free list pointer overlay (resides inside payload area of free blocks)
+struct FreeListNode {
+    FreeListNode* next{nullptr};
+    FreeListNode* prev{nullptr};
+};
+
+constexpr size_t HEAP_MIN_BLOCK_SIZE = sizeof(HeapBlockHeader) + sizeof(FreeListNode); // 48 bytes
+
+// Layer 1: Managed Heap Region Header
+struct HeapRegion {
+    uint32_t    magic;           // HEAP_REGION_MAGIC
+    uint32_t    flags;           // Reserved flags
+    uint64_t    virtual_base;    // Virtual start address of this region
+    uint64_t    total_size;      // Total bytes spanned by this region
+    uint64_t    usable_start;    // First virtual address usable for heap blocks
+    uint64_t    usable_size;     // Usable payload capacity in bytes
+    uint64_t    page_count;      // Total 4 KiB pages backing this region
+    uint64_t    metadata_pages;  // Pages dedicated to HeapRegion + frame ledger
+    HeapRegion* next;            // Next region in active region list
+
+    uint64_t* frame_ledger() {
+        return reinterpret_cast<uint64_t*>(reinterpret_cast<uint8_t*>(this) + sizeof(HeapRegion));
+    }
+    const uint64_t* frame_ledger() const {
+        return reinterpret_cast<const uint64_t*>(reinterpret_cast<const uint8_t*>(this) + sizeof(HeapRegion));
+    }
+};
+
+class KernelHeap {
+public:
+    static KernelHeap& instance();
+
+    // Subsystem lifecycle
+    bool initialize(PhysicalMemoryManager& pmm, VirtualMemoryManager& vmm);
+    bool is_initialized() const { return m_initialized; }
+
+    // Layer 1: Backing Region Management
+    HeapRegion* allocate_region(size_t minimum_bytes);
+    bool release_region(HeapRegion* region);
+
+    // Layer 2: Public Allocation & Deallocation API
+    void* allocate(size_t size, size_t alignment = HEAP_MIN_ALIGNMENT);
+    bool deallocate(void* ptr);
+
+    // Subsystem diagnostics & self-tests
+    HeapStats statistics() const;
+    bool run_backing_self_test();
+    bool run_allocator_self_test();
+
+private:
+    KernelHeap() = default;
+
+    // Free list management
+    void insert_free_node(HeapBlockHeader* header);
+    void remove_free_node(HeapBlockHeader* header);
+    HeapBlockHeader* find_first_fit(size_t required_payload, size_t alignment, size_t& out_padding);
+    void initialize_region_blocks(HeapRegion* region);
+
+    PhysicalMemoryManager* m_pmm{nullptr};
+    VirtualMemoryManager*  m_vmm{nullptr};
+
+    uint64_t         m_current_vaddr{HEAP_VIRTUAL_BASE};
+    uint64_t         m_vaddr_ceiling{HEAP_VIRTUAL_CEILING};
+    HeapRegion*      m_regions_head{nullptr};
+    FreeListNode*    m_free_list_head{nullptr};
+
+    size_t m_total_bytes{0};
+    size_t m_allocated_bytes{0};
+    size_t m_free_bytes{0};
+    size_t m_free_blocks{0};
+    size_t m_allocated_blocks{0};
+    size_t m_region_count{0};
+    bool   m_initialized{false};
+};
+
+// C-style convenience wrappers
+void* kmalloc(size_t size);
+void* kmalloc_aligned(size_t size, size_t alignment);
+void  kfree(void* ptr);
+
+} // namespace aryntra::memory
+
+#endif // ARYNTRA_KERNEL_HEAP_HPP
+
+========================================================================
+FILE: kernel\include\memory\physical_memory.hpp
+========================================================================
+  (55 lines)
+// Aryntra OS - Physical Memory Manager (PMM) Contract (MS-02.3)
+
+#ifndef ARYNTRA_KERNEL_PHYSICAL_MEMORY_HPP
+#define ARYNTRA_KERNEL_PHYSICAL_MEMORY_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+#include "../boot_info.hpp"
+#include "memory_types.hpp"
+
+namespace aryntra::memory {
+
+class PhysicalMemoryManager {
+public:
+    static PhysicalMemoryManager& instance();
+
+    bool initialize(const boot::BootInfo& boot_info);
+
+    bool allocate_frame(uint64_t& physical_address);
+    bool release_frame(uint64_t physical_address);
+
+    bool is_frame_allocated(uint64_t physical_address) const;
+    bool is_initialized() const { return m_initialized; }
+
+    MemoryStats statistics() const;
+
+    uint64_t hhdm_offset() const { return m_hhdm_offset; }
+    void* phys_to_virt(uint64_t physical_address) const;
+    uint64_t virt_to_phys(const void* virtual_address) const;
+
+    bool run_self_test();
+
+private:
+    PhysicalMemoryManager() = default;
+
+    void set_bit(uint64_t frame_index);
+    void clear_bit(uint64_t frame_index);
+    bool test_bit(uint64_t frame_index) const;
+
+    void mark_region_allocated(uint64_t base, uint64_t length);
+    void mark_region_free(uint64_t base, uint64_t length);
+
+    uint8_t* m_bitmap{nullptr};
+    uint64_t m_total_frames{0};
+    uint64_t m_usable_frames{0};
+    uint64_t m_allocated_frames{0};
+    uint64_t m_free_frames{0};
+    uint64_t m_last_search_frame{0};
+    uint64_t m_hhdm_offset{0};
+    bool     m_initialized{false};
+};
+
+} // namespace aryntra::memory
+
+#endif // ARYNTRA_KERNEL_PHYSICAL_MEMORY_HPP
+
+========================================================================
+FILE: kernel\include\memory\virtual_memory.hpp
+========================================================================
+  (56 lines)
+// Aryntra OS - Virtual Memory Manager (VMM) Contract (MS-02.3)
+
+#ifndef ARYNTRA_KERNEL_VIRTUAL_MEMORY_HPP
+#define ARYNTRA_KERNEL_VIRTUAL_MEMORY_HPP
+
+#include <stdint.h>
+#include <stddef.h>
+#include "memory_types.hpp"
+#include "physical_memory.hpp"
+
+namespace aryntra::memory {
+
+class VirtualMemoryManager {
+public:
+    static VirtualMemoryManager& instance();
+
+    bool initialize(PhysicalMemoryManager& pmm);
+
+    bool translate(uint64_t virtual_address, uint64_t& physical_address) const;
+
+    bool map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags);
+    bool unmap_page(uint64_t virtual_address);
+
+    uint64_t get_active_cr3() const;
+    bool is_initialized() const { return m_initialized; }
+
+    bool run_self_test();
+
+private:
+    VirtualMemoryManager() = default;
+
+    inline uint64_t pml4_index(uint64_t vaddr) const { return (vaddr >> 39) & 0x1FF; }
+    inline uint64_t pdpt_index(uint64_t vaddr) const { return (vaddr >> 30) & 0x1FF; }
+    inline uint64_t pd_index(uint64_t vaddr) const   { return (vaddr >> 21) & 0x1FF; }
+    inline uint64_t pt_index(uint64_t vaddr) const   { return (vaddr >> 12) & 0x1FF; }
+
+    static inline void invlpg(uint64_t vaddr) {
+        asm volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
+    }
+
+    static inline bool is_canonical(uint64_t vaddr) {
+        uint64_t sign_bits = vaddr >> 47;
+        return (sign_bits == 0) || (sign_bits == 0x1FFFF);
+    }
+
+    uint64_t* get_table_ptr(uint64_t phys_addr) const;
+
+    PhysicalMemoryManager* m_pmm{nullptr};
+    uint64_t m_pml4_phys{0};
+    uint64_t* m_pml4_virt{nullptr};
+    bool m_initialized{false};
+};
+
+} // namespace aryntra::memory
+
+#endif // ARYNTRA_KERNEL_VIRTUAL_MEMORY_HPP
+
+========================================================================
+FILE: kernel\memory\kernel_heap.cpp
+========================================================================
+  (644 lines)
+// Aryntra OS - Kernel Heap & Dynamic Allocator Implementation (MS-03.2)
+#include "../include/memory/kernel_heap.hpp"
+#include "../include/serial.hpp"
+
+namespace aryntra::memory {
+
+namespace {
+
+inline void zero_page(void* page) {
+    auto* p = static_cast<uint64_t*>(page);
+    for (size_t i = 0; i < PAGE_SIZE / sizeof(uint64_t); ++i) {
+        p[i] = 0;
+    }
+}
+
+inline bool is_power_of_two(size_t val) {
+    return val != 0 && (val & (val - 1)) == 0;
+}
+
+} // namespace
+
+KernelHeap& KernelHeap::instance() {
+    static KernelHeap s_instance;
+    return s_instance;
+}
+
+void KernelHeap::insert_free_node(HeapBlockHeader* header) {
+    if (header == nullptr) return;
+    auto* node = reinterpret_cast<FreeListNode*>(reinterpret_cast<uint8_t*>(header) + sizeof(HeapBlockHeader));
+    node->next = m_free_list_head;
+    node->prev = nullptr;
+
+    if (m_free_list_head != nullptr) {
+        m_free_list_head->prev = node;
+    }
+    m_free_list_head = node;
+    m_free_blocks++;
+    m_free_bytes += header->payload_size;
+}
+
+void KernelHeap::remove_free_node(HeapBlockHeader* header) {
+    if (header == nullptr || m_free_blocks == 0) return;
+    auto* node = reinterpret_cast<FreeListNode*>(reinterpret_cast<uint8_t*>(header) + sizeof(HeapBlockHeader));
+
+    if (node->prev != nullptr) {
+        node->prev->next = node->next;
+    } else {
+        m_free_list_head = node->next;
+    }
+
+    if (node->next != nullptr) {
+        node->next->prev = node->prev;
+    }
+
+    node->next = nullptr;
+    node->prev = nullptr;
+
+    if (m_free_blocks > 0) m_free_blocks--;
+    if (m_free_bytes >= header->payload_size) {
+        m_free_bytes -= header->payload_size;
+    } else {
+        m_free_bytes = 0;
+    }
+}
+
+void KernelHeap::initialize_region_blocks(HeapRegion* region) {
+    if (region == nullptr || region->usable_size < sizeof(HeapBlockHeader)) return;
+
+    auto* initial_header = reinterpret_cast<HeapBlockHeader*>(region->usable_start);
+    initial_header->magic = HEAP_BLOCK_FREE_MAGIC;
+    initial_header->flags = 0;
+    initial_header->payload_size = region->usable_size - sizeof(HeapBlockHeader);
+    initial_header->prev_physical_size = 0;
+    initial_header->reserved = 0;
+
+    insert_free_node(initial_header);
+    m_total_bytes += initial_header->payload_size;
+}
+
+HeapRegion* KernelHeap::allocate_region(size_t minimum_bytes) {
+    if (!m_initialized || m_pmm == nullptr || m_vmm == nullptr) {
+        return nullptr;
+    }
+
+    // Region sizing: minimum_bytes is the required USABLE capacity.
+    // Iteratively grow total_size in 2 MiB chunks until (total_size - metadata_pages * PAGE_SIZE) >= minimum_bytes.
+    if (minimum_bytes == 0) {
+        minimum_bytes = PAGE_SIZE;
+    }
+    if (minimum_bytes > (m_vaddr_ceiling - HEAP_VIRTUAL_BASE)) {
+        return nullptr;
+    }
+
+    size_t total_size = align_up(minimum_bytes, HEAP_REGION_MIN_SIZE);
+    if (total_size < HEAP_REGION_MIN_SIZE) {
+        total_size = HEAP_REGION_MIN_SIZE;
+    }
+
+    while (true) {
+        size_t candidate_pages = total_size / PAGE_SIZE;
+        size_t meta_bytes = sizeof(HeapRegion) + (candidate_pages * sizeof(uint64_t));
+        size_t candidate_meta_pages = align_up(meta_bytes, PAGE_SIZE) / PAGE_SIZE;
+        if (total_size - (candidate_meta_pages * PAGE_SIZE) >= minimum_bytes) {
+            break;
+        }
+        total_size += HEAP_REGION_MIN_SIZE;
+    }
+
+    if (m_current_vaddr + total_size > m_vaddr_ceiling) {
+        return nullptr;
+    }
+
+    uint64_t vaddr_base = m_current_vaddr;
+
+    uint64_t existing_phys = 0;
+    if (m_vmm->translate(vaddr_base, existing_phys)) {
+        return nullptr;
+    }
+    if (m_vmm->translate(vaddr_base + total_size - PAGE_SIZE, existing_phys)) {
+        return nullptr;
+  ... [524 more lines truncated — see log]
+
+========================================================================
+EXTRACTED API SUMMARY
+========================================================================
+
+--- Heap public function signatures ---
+  constexpr uint32_t HEAP_REGION_MAGIC    = 0x41524852;            // "ARHR" (Aryntra Heap Region)
+  constexpr uint32_t HEAP_BLOCK_ALLOC_MAGIC = 0x41525948;          // "ARYH" (Allocated Block)
+  constexpr uint32_t HEAP_BLOCK_FREE_MAGIC  = 0x46524545;          // "FREE" (Free Block)
+  uint64_t prev_physical_size; // Payload size of physically preceding block (0 if first in region)
+  bool is_allocated() const { return (flags & HEAP_BLOCK_FLAG_ALLOC) != 0; }
+  static_assert(sizeof(HeapBlockHeader) == 32, "HeapBlockHeader must be exactly 32 bytes");
+  constexpr size_t HEAP_MIN_BLOCK_SIZE = sizeof(HeapBlockHeader) + sizeof(FreeListNode); // 48 bytes
+  return reinterpret_cast<uint64_t*>(reinterpret_cast<uint8_t*>(this) + sizeof(HeapRegion));
+  return reinterpret_cast<const uint64_t*>(reinterpret_cast<const uint8_t*>(this) + sizeof(HeapRegion));
+  static KernelHeap& instance();
+  bool initialize(PhysicalMemoryManager& pmm, VirtualMemoryManager& vmm);
+  bool is_initialized() const { return m_initialized; }
+  HeapRegion* allocate_region(size_t minimum_bytes);
+  bool release_region(HeapRegion* region);
+  void* allocate(size_t size, size_t alignment = HEAP_MIN_ALIGNMENT);
+  bool deallocate(void* ptr);
+  HeapStats statistics() const;
+  bool run_backing_self_test();
+  bool run_allocator_self_test();
+  KernelHeap() = default;
+  void insert_free_node(HeapBlockHeader* header);
+  void remove_free_node(HeapBlockHeader* header);
+  HeapBlockHeader* find_first_fit(size_t required_payload, size_t alignment, size_t& out_padding);
+  void initialize_region_blocks(HeapRegion* region);
+  void* kmalloc(size_t size);
+  void* kmalloc_aligned(size_t size, size_t alignment);
+  void  kfree(void* ptr);
+
+--- Heap constants ---
+  #define ARYNTRA_KERNEL_HEAP_HPP
+  constexpr uint64_t HEAP_VIRTUAL_BASE    = 0xFFFFA00000000000ULL;
+  constexpr uint64_t HEAP_VIRTUAL_CEILING = 0xFFFFA00040000000ULL; // 1 GiB reservation ceiling
+  constexpr uint64_t HEAP_REGION_MIN_SIZE = 2 * 1024 * 1024;      // 2 MiB minimum region increment
+  constexpr uint32_t HEAP_REGION_MAGIC    = 0x41524852;            // "ARHR" (Aryntra Heap Region)
+  constexpr uint32_t HEAP_BLOCK_ALLOC_MAGIC = 0x41525948;          // "ARYH" (Allocated Block)
+  constexpr uint32_t HEAP_BLOCK_FREE_MAGIC  = 0x46524545;          // "FREE" (Free Block)
+  constexpr uint32_t HEAP_BLOCK_FLAG_ALLOC  = 1U << 0;             // Bit 0 = Allocated
+  constexpr size_t   HEAP_MIN_ALIGNMENT     = 16;                  // Minimum 16-byte alignment
+  bool is_allocated() const { return (flags & HEAP_BLOCK_FLAG_ALLOC) != 0; }
+  static_assert(sizeof(HeapBlockHeader) == 32, "HeapBlockHeader must be exactly 32 bytes");
+  constexpr size_t HEAP_MIN_BLOCK_SIZE = sizeof(HeapBlockHeader) + sizeof(FreeListNode); // 48 bytes
+  const uint64_t* frame_ledger() const {
+  return reinterpret_cast<const uint64_t*>(reinterpret_cast<const uint8_t*>(this) + sizeof(HeapRegion));
+  bool is_initialized() const { return m_initialized; }
+
+--- VMM public function signatures ---
+  static VirtualMemoryManager& instance();
+  bool initialize(PhysicalMemoryManager& pmm);
+  bool translate(uint64_t virtual_address, uint64_t& physical_address) const;
+  bool map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags);
+  bool unmap_page(uint64_t virtual_address);
+  uint64_t get_active_cr3() const;
+  bool is_initialized() const { return m_initialized; }
+  bool run_self_test();
+  VirtualMemoryManager() = default;
+  inline uint64_t pml4_index(uint64_t vaddr) const { return (vaddr >> 39) & 0x1FF; }
+  inline uint64_t pdpt_index(uint64_t vaddr) const { return (vaddr >> 30) & 0x1FF; }
+  inline uint64_t pd_index(uint64_t vaddr) const   { return (vaddr >> 21) & 0x1FF; }
+  inline uint64_t pt_index(uint64_t vaddr) const   { return (vaddr >> 12) & 0x1FF; }
+  asm volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
+  return (sign_bits == 0) || (sign_bits == 0x1FFFF);
+  uint64_t* get_table_ptr(uint64_t phys_addr) const;
+
+--- VMM page-flag / permission enums or constants ---
+  inline uint64_t pml4_index(uint64_t vaddr) const { return (vaddr >> 39) & 0x1FF; }
+  inline uint64_t pdpt_index(uint64_t vaddr) const { return (vaddr >> 30) & 0x1FF; }
+  inline uint64_t pd_index(uint64_t vaddr) const   { return (vaddr >> 21) & 0x1FF; }
+  inline uint64_t pt_index(uint64_t vaddr) const   { return (vaddr >> 12) & 0x1FF; }
+  return (sign_bits == 0) || (sign_bits == 0x1FFFF);
+
+--- PMM public function signatures ---
+  static PhysicalMemoryManager& instance();
+  bool initialize(const boot::BootInfo& boot_info);
+  bool allocate_frame(uint64_t& physical_address);
+  bool release_frame(uint64_t physical_address);
+  bool is_frame_allocated(uint64_t physical_address) const;
+  bool is_initialized() const { return m_initialized; }
+  MemoryStats statistics() const;
+  uint64_t hhdm_offset() const { return m_hhdm_offset; }
+  void* phys_to_virt(uint64_t physical_address) const;
+  uint64_t virt_to_phys(const void* virtual_address) const;
+  bool run_self_test();
+  PhysicalMemoryManager() = default;
+  void set_bit(uint64_t frame_index);
+  void clear_bit(uint64_t frame_index);
+  bool test_bit(uint64_t frame_index) const;
+  void mark_region_allocated(uint64_t base, uint64_t length);
+  void mark_region_free(uint64_t base, uint64_t length);
+**********************
+Windows PowerShell transcript end
+End time: 20261217233634
+**********************
