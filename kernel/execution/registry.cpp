@@ -1,6 +1,7 @@
-﻿// Aryntra OS - Execution Registry & Lifecycle Manager Implementation (MS-03.3)
+﻿// Aryntra OS - Execution Registry & Lifecycle Manager Implementation (MS-03.3 / MS-03.4)
 #include "../include/execution/registry.hpp"
 #include "../include/serial.hpp"
+#include "../include/memory/virtual_memory.hpp"
 
 namespace aryntra::execution {
 
@@ -157,7 +158,7 @@ ThreadId ExecutionRegistry::create_thread(TaskId task_id,
         return INVALID_THREAD_ID; // Registry thread capacity reached
     }
 
-    // 4. Allocate dynamic kernel execution stack
+    // 4. Allocate dynamic kernel execution stack in dedicated virtual window with guard page
     KernelStack stack;
     if (!allocate_kernel_stack(stack, stack_size)) {
         return INVALID_THREAD_ID; // Stack allocation failed, no resources acquired
@@ -171,14 +172,17 @@ ThreadId ExecutionRegistry::create_thread(TaskId task_id,
         return INVALID_THREAD_ID;
     }
 
-    // 6. Commit descriptor state
+    // 6. Register thread owner for stack guard triage
+    register_stack_thread_owner(stack.slot_index, new_id);
+
+    // 7. Commit descriptor state
     slot->id      = new_id;
     slot->task_id = task_id;
     slot->state   = ThreadState::Created;
     slot->stack   = stack;
     safe_string_copy(slot->name, name, MAX_TASK_NAME_LEN);
 
-    // 7. Initialize CPU execution context
+    // 8. Initialize CPU execution context
     initialize_thread_context(*slot, entry, arg);
 
     return new_id;
@@ -226,7 +230,7 @@ bool ExecutionRegistry::destroy_thread(ThreadId id) {
         parent->remove_thread(id);
     }
 
-    // Release dynamic kernel execution stack
+    // Release dynamic kernel execution stack (unmaps virtual pages & returns PMM frames)
     if (thread->stack.owned) {
         free_kernel_stack(thread->stack);
     }
@@ -259,6 +263,7 @@ static void test_thread_entry(void* arg) {
 
 bool ExecutionRegistry::run_self_test() {
     using namespace aryntra::kernel::serial;
+    auto& vmm = memory::VirtualMemoryManager::instance();
 
     write_line("[EXECMGR] Execution management initialization started");
 
@@ -271,19 +276,34 @@ bool ExecutionRegistry::run_self_test() {
     if (task1 == nullptr || task1->id != t1 || task1->state != TaskState::Created) return false;
     write_line("[EXECMGR] Task creation verified");
 
-    // 2. Thread Creation & Stack Allocation Test
+    // 2. Thread Creation & Protected Stack Allocation Test
     ThreadId th1 = create_thread(t1, "test_thread_1", test_thread_entry, reinterpret_cast<void*>(0xCAFE), 16384);
     if (th1 == INVALID_THREAD_ID) return false;
     auto* thread1 = get_thread(th1);
     if (thread1 == nullptr || thread1->id != th1) return false;
     write_line("[EXECMGR] Thread creation with dynamic stack verified");
 
-    // 3. Stack Bounds & 16-Byte Alignment Verification
+    // 3. Stack Bounds, Guard Page & 16-Byte Alignment Verification
     if (!thread1->stack.is_valid()) return false;
+    if (thread1->stack.guard_page == nullptr) return false;
     if ((reinterpret_cast<uintptr_t>(thread1->stack.top) & 0xF) != 0) return false;
     if (thread1->context.rsp != (reinterpret_cast<uint64_t>(thread1->stack.top) - 16)) return false;
     if (thread1->context.rip != reinterpret_cast<uint64_t>(test_thread_entry)) return false;
     if (thread1->context.rdi != 0xCAFE) return false;
+
+    // Verify VMM mapping status: Guard page MUST NOT translate, usable base MUST translate
+    uint64_t guard_phys = 0;
+    if (vmm.translate(reinterpret_cast<uint64_t>(thread1->stack.guard_page), guard_phys)) {
+        return false; // Guard page must be unmapped
+    }
+    uint64_t usable_phys = 0;
+    if (!vmm.translate(reinterpret_cast<uint64_t>(thread1->stack.base), usable_phys)) {
+        return false; // Usable stack base must be mapped
+    }
+    if (usable_phys != thread1->stack.frames[0]) {
+        return false; // Virtual translation must match physical ledger
+    }
+
     write_line("[EXECMGR] Stack bounds and 16-byte alignment verified");
 
     // 4. Thread-to-Task Ownership Validation
