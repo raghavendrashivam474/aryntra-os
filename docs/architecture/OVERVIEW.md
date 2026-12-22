@@ -15,6 +15,7 @@ Aryntra OS is an experimental, capability-oriented microkernel operating system 
 | **MS-03.1** | Interrupt & Timer Infrastructure | LAPIC, IOAPIC routing, IRQ dispatch, LAPIC timer | **Completed** (`v-M-03.1`) |
 | **MS-03.2** | Kernel Heap & Dynamic Memory Allocator | Two-layer backing regions, boundary-tag free-list allocator | **Completed** (`v-M-03.2`) |
 | **MS-03.3** | Task & Thread Foundation | TCBs, `ThreadContext`, kernel stacks, execution registry | **Completed** (`v-M-03.3`) |
+| **MS-03.4** | Kernel Stack Guard Pages & VMM Hardening | Dedicated PMM-backed stack window (PML4 352), unmapped guard pages, allocation-free `#PF` triage | **Completed** (`v-M-03.4`) |
 
 ---
 
