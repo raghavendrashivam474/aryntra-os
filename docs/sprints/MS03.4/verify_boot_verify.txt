@@ -1,0 +1,118 @@
+﻿[*] Executing automated boot verification in QEMU (C:\Program Files\qemu\qemu-system-x86_64.exe)...
+
+========================================
+      CAPTURED SERIAL OUTPUT
+========================================
+limine: Loading executable `boot():/boot/aryntra_kernel.elf`...
+
+================================
+         ARYNTRA OS
+================================
+
+[INIT] Early diagnostics initialized
+[KERNEL] Entry point reached
+[KERNEL] Architecture: x86_64
+[KERNEL] CPU Vendor: AuthenticAMD
+[KERNEL] Owned stack top: 0xFFFFFFFF80026000
+[BOOT] Bootloader handoff received
+[BOOT] Bootloader: Limine 8.7.0
+[BOOT] Boot information located
+[BOOT] HHDM offset: 0xFFFF800000000000
+[BOOT] Memory map entries: 14 (Usable RAM: 254 MiB)
+[BOOT] Boot information validated
+
+[INIT] Kernel initialization started
+[INIT] Kernel initialization completed
+
+[MEMORY] Memory subsystem initialization started
+
+[MEMORY] Memory map received
+[MEMORY] Memory regions classified
+[MEMORY] Protected regions identified
+
+[PMM] Physical memory manager initialized
+[PMM] Frame size: 4096 bytes
+[PMM] Total frames: 268435456
+[PMM] Usable frames: 65142
+[PMM] Free frames: 56950
+[PMM] Frame allocation test passed
+[PMM] Frame release test passed
+[PMM] Allocator integrity verified
+
+[VMM] Existing paging environment inspected
+[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)
+[VMM] HHDM information validated
+[VMM] Kernel mapping inspection passed
+[VMM] Test mapping created
+[VMM] Virtual-to-physical translation verified
+[VMM] Mapping integrity verified
+
+[HEAP] Kernel heap initialization started
+[HEAP] Backing pages acquired
+[HEAP] Virtual mapping established
+[HEAP] Free-list allocator initialized
+[HEAP] Backing provider self-test passed
+[HEAP] Allocator self-tests passed
+[HEAP] Dynamic allocation demonstration verified
+
+[MEMORY] Memory subsystem initialization completed
+
+[DESCRIPTORS] CPU descriptor subsystem initialization started
+
+[GDT] Initializing Global Descriptor Table
+[TSS] Initializing Task State Segment
+[TSS] Double-fault IST stack configured
+[GDT] GDT loaded successfully
+[TSS] Task Register loaded successfully
+[IDT] Initializing Interrupt Descriptor Table
+[IDT] CPU exception handlers installed: 0-31
+[IDT] 256 descriptor gates populated
+[IDT] IDTR loaded successfully
+[EXCEPTION] Exception infrastructure initialized
+[STATUS] Aryntra CPU descriptor subsystem operational
+
+[DESCRIPTORS] CPU descriptor subsystem initialization completed
+
+[INTERRUPTS] Hardware interrupt subsystem initialization started
+
+[INTERRUPTS] Local APIC detected
+[INTERRUPTS] Local APIC ID: 0 (Version: 0x0000000000000014)
+[INTERRUPTS] Local APIC initialized
+[INTERRUPTS] I/O APIC ID: 0 (Max Redirection Entries: 24)
+[INTERRUPTS] I/O APIC discovered
+[INTERRUPTS] IRQ routing configured
+[INTERRUPTS] Dispatcher initialized
+[TIMER] Local APIC timer configured
+[TIMER] Interrupt handler registered
+[INTERRUPTS] Enabling hardware interrupts (sti)
+[INTERRUPTS] Interrupts enabled
+
+[TIMER] Observing periodic hardware timer ticks...
+[TIMER] Tick count: 1
+[TIMER] Tick count: 2
+[TIMER] Tick count: 3
+[TIMER] Tick count: 4
+[TIMER] Periodic timer delivery verified
+
+[EXECMGR] Execution management initialization started
+[EXECMGR] Task creation verified
+[EXECMGR] Thread creation with dynamic stack verified
+[EXECMGR] Stack bounds and 16-byte alignment verified
+[EXECMGR] Thread-to-task ownership validated
+[EXECMGR] Valid lifecycle state transitions verified
+[EXECMGR] Invalid lifecycle transitions rejected
+[EXECMGR] Transactional creation rollback on failure verified
+[EXECMGR] Repeated create/destroy cycle stress test passed
+[STATUS] Aryntra execution foundation operational
+
+[STATUS] Interrupt subsystem operational
+[STATUS] Timer infrastructure operational
+
+[STATUS] Aryntra memory management operational
+[STATUS] Aryntra kernel heap operational
+[STATUS] Aryntra CPU descriptor subsystem operational
+[STATUS] No scheduler available
+[STATUS] System halted safely
+========================================
+
+[+] All boot verification markers DETECTED and VALIDATED successfully.
