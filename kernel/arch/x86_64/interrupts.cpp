@@ -5,6 +5,7 @@
 #include "../../include/arch/x86_64/idt.hpp"
 #include "../../include/arch/x86_64/apic/local_apic.hpp"
 #include "../../include/serial.hpp"
+#include "../../include/execution/stack.hpp"
 #include "../../include/panic.hpp"
 
 // External stub tables defined in interrupt_stubs.asm
@@ -99,6 +100,23 @@ void handle_page_fault_diagnostics(const ExceptionFrame* frame) {
     write_str("[EXCEPTION] Error Code: ");
     write_hex64(err);
     write_line("");
+
+    // WP-06: Bounded, allocation-free stack guard violation triage
+    uint64_t guard_tid = 0;
+    uint32_t guard_slot = 0;
+    if (aryntra::execution::check_stack_guard_violation(cr2, guard_tid, guard_slot)) {
+        write_line("[FAULT] TYPE=KERNEL_STACK_GUARD");
+        write_str("[FAULT] ADDRESS=");
+        write_hex64(cr2);
+        write_line("");
+        write_str("[STACK] THREAD_ID=");
+        write_u64(guard_tid);
+        write_line("");
+        write_str("[STACK] SLOT=");
+        write_u64(guard_slot);
+        write_line("");
+        write_line("[STACK] GUARD_VIOLATION=CONFIRMED");
+    }
 
     write_str("[EXCEPTION] Cause: ");
     if (err & (1ULL << 0)) {
