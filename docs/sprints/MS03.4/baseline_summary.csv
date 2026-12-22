@@ -1,0 +1,5 @@
+﻿"Target","ExitCode","Passed","DurationSeconds","Log"
+"all","0","True","39.32","C:\Users\ragha\AppData\Local\Temp\aryntra-os\MS03.4\WP00-20261222_130140\verify_all.txt"
+"boot-verify","0","True","15.45","C:\Users\ragha\AppData\Local\Temp\aryntra-os\MS03.4\WP00-20261222_130140\verify_boot-verify.txt"
+"uefi-verify","0","True","8.33","C:\Users\ragha\AppData\Local\Temp\aryntra-os\MS03.4\WP00-20261222_130140\verify_uefi-verify.txt"
+"exception-verify","0","True","7.37","C:\Users\ragha\AppData\Local\Temp\aryntra-os\MS03.4\WP00-20261222_130140\verify_exception-verify.txt"
