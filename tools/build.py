@@ -889,6 +889,82 @@ def run_exception_verification(tc: Toolchain, timeout_seconds=5):
     print("[+] Architectural state, CR2, error code, and deterministic halt confirmed.")
 
 
+# ---------------------------------------------------------------------------
+# MS-03.4: Controlled Kernel Stack Guard Page Fault (#PF) Verification
+# ---------------------------------------------------------------------------
+def run_stack_guard_verification(tc: Toolchain, timeout_seconds=15):
+    print("\n" + "=" * 60)
+    print("   MS-03.4 CONTROLLED STACK GUARD (#PF) VERIFICATION SUITE")
+    print("=" * 60)
+
+    # 1. Build test kernel ELF with ARYNTRA_TEST_STACK_GUARD defined
+    sg_elf = build_kernel_elf(tc, out_name="aryntra_kernel_sg_test.elf", extra_defines=["-DARYNTRA_TEST_STACK_GUARD"])
+
+    # 2. Package test disk image
+    sg_img = build_disk_image(tc, kernel_elf_name="aryntra_kernel_sg_test.elf", img_name="aryntra_sg_test.img")
+
+    # 3. Run QEMU with serial capture
+    sg_serial = BUILD_DIR / "serial_sg_test.log"
+    if sg_serial.exists():
+        sg_serial.unlink()
+
+    print(f"[*] Booting controlled stack guard test image in QEMU ({tc.qemu})...")
+    qemu_cmd = [
+        tc.qemu,
+        "-cpu", "max",
+        "-m", "256M",
+        "-drive", f"file={sg_img},format=raw,if=ide",
+        "-serial", f"file:{sg_serial}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown",
+    ]
+
+    proc = subprocess.Popen(qemu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(timeout_seconds)
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+
+    if not sg_serial.is_file():
+        print("[-] Stack Guard Verification FAILED: No serial output produced!", file=sys.stderr)
+        sys.exit(1)
+
+    output = sg_serial.read_text(encoding="utf-8", errors="replace")
+    print("\n" + "=" * 40)
+    print("   CAPTURED SERIAL OUTPUT (STACK GUARD TEST)")
+    print("=" * 40)
+    print(output.strip())
+    print("=" * 40 + "\n")
+
+    required_sg_markers = [
+        "[EXCEPTION] Page Fault (#PF)",
+        "[EXCEPTION] Vector: 14",
+        "[EXCEPTION] Fault Address (CR2): 0xFFFFB00000000FF8",
+        "[FAULT] TYPE=KERNEL_STACK_GUARD",
+        "[FAULT] ADDRESS=0xFFFFB00000000FF8",
+        "[STACK] THREAD_ID=0",
+        "[STACK] SLOT=0",
+        "[STACK] GUARD_VIOLATION=CONFIRMED",
+        "[EXCEPTION] Cause: Non-present page",
+        "[EXCEPTION] Access: Write",
+        "[EXCEPTION] Privilege: Supervisor",
+        "[PANIC] Critical early kernel failure detected",
+        "[PANIC] Stage: EXCEPTION",
+        "[PANIC] Reason: Fatal CPU exception",
+        "[STATUS] System halted safely (failure state)",
+    ]
+
+    missing = [m for m in required_sg_markers if m not in output]
+    if missing:
+        print("[-] Stack Guard Verification FAILED: Missing required triage markers:", file=sys.stderr)
+        for m in missing:
+            print(f"    [-] {m}", file=sys.stderr)
+        sys.exit(1)
+
+    print("[+] All controlled Stack Guard Page Fault diagnostics DETECTED and VERIFIED successfully.")
+    print("[+] Guard page boundary, slot attribution, thread ownership, and halt confirmed.")
+
 def run_qemu_uefi_interactive(tc: Toolchain):
     img_path = BUILD_DIR / "aryntra_os.img"
     if not img_path.is_file():
@@ -935,7 +1011,7 @@ def main():
     parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1 - MS-02.4)")
     parser.add_argument(
         "--target",
-        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "run", "run-uefi", "debug", "clean"],
+        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "stack-guard-verify", "run", "run-uefi", "debug", "clean"],
         default="all",
         help="Target subsystem to build or execute",
     )
@@ -966,6 +1042,8 @@ def main():
         run_uefi_verification(tc)
     elif args.target == "exception-verify":
         run_exception_verification(tc)
+    elif args.target == "stack-guard-verify":
+        run_stack_guard_verification(tc)
     elif args.target == "run-uefi":
         run_qemu_uefi_interactive(tc)
     elif args.target == "run":
@@ -984,6 +1062,7 @@ def main():
         run_boot_verification(tc)
         run_uefi_verification(tc)
         run_exception_verification(tc)
+        run_stack_guard_verification(tc)
 
 
 if __name__ == "__main__":

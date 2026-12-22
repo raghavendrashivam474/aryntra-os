@@ -334,6 +334,12 @@ namespace aryntra::kernel {
     serial::write_line("[STATUS] Timer infrastructure operational");
     serial::write_line("");
 
+#ifdef ARYNTRA_TEST_STACK_GUARD
+    serial::write_line("[TEST] Deliberately triggering controlled Stack Guard Page Fault (#PF) at 0xFFFFB00000000FF8...");
+    volatile uint64_t* guard_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFB00000000FF8ULL);
+    *guard_ptr = 0xDEADBEEFCAFEBABEULL;
+#endif
+
 #ifdef ARYNTRA_TEST_PAGE_FAULT
     serial::write_line("[TEST] Deliberately triggering controlled Page Fault (#PF) at 0xFFFFDEADBEEF0000...");
     volatile uint64_t* bad_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFDEADBEEF0000ULL);
