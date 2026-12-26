@@ -1,0 +1,9 @@
+﻿MS-04 WP-00 baseline verification environment
+Date            : 2026-12-26 16:02:09
+Baseline tag    : v-M-03.4
+Baseline commit : c741c2e3be29ce4eb9c033de330aa25510c3bd69
+Feature branch  : feature/ms-04-preemptive-scheduling
+Git             : git version 2.54.0.windows.1
+Python          : Python 3.13.14
+QEMU            : QEMU emulator version 11.1.0 (v11.1.0-12130-ge470268ff4)
+Host OS         : Windows (PowerShell 5.1.26100.10248)

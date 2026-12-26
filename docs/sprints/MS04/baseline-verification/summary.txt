@@ -1,0 +1,7 @@
+﻿MS-04 WP-00 baseline verification summary
+Baseline: v-M-03.4 (c741c2e)
+Date: 2026-12-26 16:04:15
+boot-verify            PASS
+uefi-verify            PASS
+exception-verify       PASS
+stack-guard-verify     PASS

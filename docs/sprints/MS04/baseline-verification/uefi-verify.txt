@@ -1,0 +1,121 @@
+﻿[*] OVMF firmware code: C:\Program Files\qemu\share\edk2-x86_64-code.fd
+[*] OVMF variable-store template: C:\Program Files\qemu\share\edk2-i386-vars.fd
+[*] Executing automated UEFI boot verification in QEMU (C:\Program Files\qemu\qemu-system-x86_64.EXE) with OVMF...
+
+========================================
+      CAPTURED SERIAL OUTPUT (UEFI / OVMF)
+========================================
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU HARDDISK QM00001 " from PciRoot(0x0)/Pci(0x1,0x1)/Ata(Primary,Master,0x0)
+[2J[01;01H[01;01H[2J[01;01H[01;01H[2J[01;01H[01;01Hl[01;02Hi[01;03Hm[01;04Hi[01;05Hn[01;06He[01;07H:[01;08H [01;09HL[01;10Ho[01;11Ha[01;12Hd[01;13Hi[01;14Hn[01;15Hg[01;16H [01;17He[01;18Hx[01;19He[01;20Hc[01;21Hu[01;22Ht[01;23Ha[01;24Hb[01;25Hl[01;26He[01;27H [01;28H`[01;29Hb[01;30Ho[01;31Ho[01;32Ht[01;33H([01;34H)[01;35H:[01;36H/[01;37Hb[01;38Ho[01;39Ho[01;40Ht[01;41H/[01;42Ha[01;43Hr[01;44Hy[01;45Hn[01;46Ht[01;47Hr[01;48Ha[01;49H_[01;50Hk[01;51He[01;52Hr[01;53Hn[01;54He[01;55Hl[01;56H.[01;57He[01;58Hl[01;59Hf[01;60H`[01;61H.[01;62H.[01;63H.[01;64H[02;01H
+================================
+         ARYNTRA OS
+================================
+
+[INIT] Early diagnostics initialized
+[KERNEL] Entry point reached
+[KERNEL] Architecture: x86_64
+[KERNEL] CPU Vendor: AuthenticAMD
+[KERNEL] Owned stack top: 0xFFFFFFFF80026000
+[BOOT] Bootloader handoff received
+[BOOT] Bootloader: Limine 8.7.0
+[BOOT] Boot information located
+[BOOT] HHDM offset: 0xFFFF800000000000
+[BOOT] Memory map entries: 38 (Usable RAM: 248 MiB)
+[BOOT] Boot information validated
+
+[INIT] Kernel initialization started
+[INIT] Kernel initialization completed
+
+[MEMORY] Memory subsystem initialization started
+
+[MEMORY] Memory map received
+[MEMORY] Memory regions classified
+[MEMORY] Protected regions identified
+
+[PMM] Physical memory manager initialized
+[PMM] Frame size: 4096 bytes
+[PMM] Total frames: 268435456
+[PMM] Usable frames: 63664
+[PMM] Free frames: 55472
+[PMM] Frame allocation test passed
+[PMM] Frame release test passed
+[PMM] Allocator integrity verified
+
+[VMM] Existing paging environment inspected
+[VMM] Paging mode: 4-Level x86-64 Paging (CR3 active)
+[VMM] HHDM information validated
+[VMM] Kernel mapping inspection passed
+[VMM] Test mapping created
+[VMM] Virtual-to-physical translation verified
+[VMM] Mapping integrity verified
+
+[HEAP] Kernel heap initialization started
+[HEAP] Backing pages acquired
+[HEAP] Virtual mapping established
+[HEAP] Free-list allocator initialized
+[HEAP] Backing provider self-test passed
+[HEAP] Allocator self-tests passed
+[HEAP] Dynamic allocation demonstration verified
+
+[MEMORY] Memory subsystem initialization completed
+
+[DESCRIPTORS] CPU descriptor subsystem initialization started
+
+[GDT] Initializing Global Descriptor Table
+[TSS] Initializing Task State Segment
+[TSS] Double-fault IST stack configured
+[GDT] GDT loaded successfully
+[TSS] Task Register loaded successfully
+[IDT] Initializing Interrupt Descriptor Table
+[IDT] CPU exception handlers installed: 0-31
+[IDT] 256 descriptor gates populated
+[IDT] IDTR loaded successfully
+[EXCEPTION] Exception infrastructure initialized
+[STATUS] Aryntra CPU descriptor subsystem operational
+
+[DESCRIPTORS] CPU descriptor subsystem initialization completed
+
+[INTERRUPTS] Hardware interrupt subsystem initialization started
+
+[INTERRUPTS] Local APIC detected
+[INTERRUPTS] Local APIC ID: 0 (Version: 0x0000000000000014)
+[INTERRUPTS] Local APIC initialized
+[INTERRUPTS] I/O APIC ID: 0 (Max Redirection Entries: 24)
+[INTERRUPTS] I/O APIC discovered
+[INTERRUPTS] IRQ routing configured
+[INTERRUPTS] Dispatcher initialized
+[TIMER] Local APIC timer configured
+[TIMER] Interrupt handler registered
+[INTERRUPTS] Enabling hardware interrupts (sti)
+[INTERRUPTS] Interrupts enabled
+
+[TIMER] Observing periodic hardware timer ticks...
+[TIMER] Tick count: 1
+[TIMER] Tick count: 2
+[TIMER] Tick count: 3
+[TIMER] Tick count: 4
+[TIMER] Periodic timer delivery verified
+
+[EXECMGR] Execution management initialization started
+[EXECMGR] Task creation verified
+[EXECMGR] Thread creation with dynamic stack verified
+[EXECMGR] Stack bounds and 16-byte alignment verified
+[EXECMGR] Thread-to-task ownership validated
+[EXECMGR] Valid lifecycle state transitions verified
+[EXECMGR] Invalid lifecycle transitions rejected
+[EXECMGR] Transactional creation rollback on failure verified
+[EXECMGR] Repeated create/destroy cycle stress test passed
+[STATUS] Aryntra execution foundation operational
+
+[STATUS] Interrupt subsystem operational
+[STATUS] Timer infrastructure operational
+
+[STATUS] Aryntra memory management operational
+[STATUS] Aryntra kernel heap operational
+[STATUS] Aryntra CPU descriptor subsystem operational
+[STATUS] No scheduler available
+[STATUS] System halted safely
+========================================
+
+[+] All UEFI boot verification markers DETECTED and VALIDATED successfully.
