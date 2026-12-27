@@ -1,0 +1,961 @@
+﻿================================================================================
+ARYNTRA OS - MS-04 AUDIT: EXECUTION MODEL & THREAD SUBSYSTEM (WP-00)
+Date: 2026-12-26 16:05:22
+================================================================================
+
+--------------------------------------------------------------------------------
+FILE: kernel/include/arch/x86_64/thread_context.hpp
+--------------------------------------------------------------------------------
+Line Count: 57
+   1: // Aryntra OS - CPU Thread Context Representation (MS-03.3)
+   2: #ifndef ARYNTRA_KERNEL_ARCH_X86_64_THREAD_CONTEXT_HPP
+   3: #define ARYNTRA_KERNEL_ARCH_X86_64_THREAD_CONTEXT_HPP
+   4: 
+   5: #include <stdint.h>
+   6: #include <stddef.h>
+   7: 
+   8: namespace aryntra::arch::x86_64 {
+   9: 
+  10: // Architecture-specific saved CPU register state for thread resumption (160 bytes)
+  11: // Distinct from ExceptionFrame: designed for System V AMD64 ABI execution management
+  12: struct alignas(16) ThreadContext {
+  13:     // Callee-saved general-purpose registers (SysV AMD64 ABI)
+  14:     uint64_t r15{0};
+  15:     uint64_t r14{0};
+  16:     uint64_t r13{0};
+  17:     uint64_t r12{0};
+  18:     uint64_t rbx{0};
+  19:     uint64_t rbp{0};
+  20: 
+  21:     // Caller-saved / argument & scratch registers
+  22:     uint64_t r11{0};
+  23:     uint64_t r10{0};
+  24:     uint64_t r9{0};
+  25:     uint64_t r8{0};
+  26:     uint64_t rax{0};
+  27:     uint64_t rcx{0};
+  28:     uint64_t rdx{0};
+  29:     uint64_t rsi{0};
+  30:     uint64_t rdi{0}; // 1st argument in SysV AMD64 ABI
+  31: 
+  32:     // Execution control registers
+  33:     uint64_t rip{0};
+  34:     uint64_t rsp{0};
+  35: 
+  36:     // Processor flags and segment selectors
+  37:     uint64_t rflags{0x202}; // Bit 9 = IF (Interrupts Enabled), Bit 1 = Reserved (always 1)
+  38:     uint16_t cs{0x08};      // GDT KERNEL_CODE_SELECTOR
+  39:     uint16_t ss{0x10};      // GDT KERNEL_DATA_SELECTOR
+  40:     uint16_t ds{0x10};
+  41:     uint16_t es{0x10};
+  42:     uint16_t fs{0x10};
+  43:     uint16_t gs{0x10};
+  44:     uint16_t reserved{0};
+  45: };
+  46: 
+  47: static_assert(sizeof(ThreadContext) == 160, "ThreadContext must be exactly 160 bytes");
+  48: static_assert(alignof(ThreadContext) == 16, "ThreadContext must be 16-byte aligned");
+  49: static_assert(offsetof(ThreadContext, r15) == 0, "ThreadContext.r15 offset mismatch");
+  50: static_assert(offsetof(ThreadContext, rip) == 120, "ThreadContext.rip offset mismatch");
+  51: static_assert(offsetof(ThreadContext, rsp) == 128, "ThreadContext.rsp offset mismatch");
+  52: static_assert(offsetof(ThreadContext, rflags) == 136, "ThreadContext.rflags offset mismatch");
+  53: static_assert(offsetof(ThreadContext, cs) == 144, "ThreadContext.cs offset mismatch");
+  54: 
+  55: } // namespace aryntra::arch::x86_64
+  56: 
+  57: #endif // ARYNTRA_KERNEL_ARCH_X86_64_THREAD_CONTEXT_HPP
+
+--------------------------------------------------------------------------------
+FILE: kernel/include/execution/task.hpp
+--------------------------------------------------------------------------------
+Line Count: 85
+   1: // Aryntra OS - Task Control Block (TCB) & Lifecycle Interface (MS-03.3)
+   2: #ifndef ARYNTRA_KERNEL_EXECUTION_TASK_HPP
+   3: #define ARYNTRA_KERNEL_EXECUTION_TASK_HPP
+   4: 
+   5: #include <stdint.h>
+   6: #include <stddef.h>
+   7: 
+   8: namespace aryntra::execution {
+   9: 
+  10: using TaskId = uint64_t;
+  11: using ThreadId = uint64_t;
+  12: 
+  13: constexpr TaskId INVALID_TASK_ID = 0;
+  14: constexpr size_t MAX_TASK_NAME_LEN = 16;
+  15: constexpr size_t MAX_THREADS_PER_TASK = 8; // Bounded for deterministic early kernel execution
+  16: 
+  17: enum class TaskState : uint8_t {
+  18:     Created,     // Task descriptor initialized, awaiting child thread or activation
+  19:     Active,      // Task actively contains runnable/ready child threads
+  20:     Terminating, // Task teardown in progress, terminating child execution entities
+  21:     Terminated   // Terminal state, all resources ready for final reclamation
+  22: };
+  23: 
+  24: const char* task_state_name(TaskState state);
+  25: 
+  26: struct TaskControlBlock {
+  27:     TaskId      id{INVALID_TASK_ID};
+  28:     TaskState   state{TaskState::Created};
+  29:     char        name[MAX_TASK_NAME_LEN]{0};
+  30: 
+  31:     // Bounded child thread ledger
+  32:     ThreadId    threads[MAX_THREADS_PER_TASK]{0};
+  33:     size_t      thread_count{0};
+  34: 
+  35:     bool is_valid() const {
+  36:         return id != INVALID_TASK_ID;
+  37:     }
+  38: 
+  39:     bool add_thread(ThreadId tid) {
+  40:         if (tid == 0 || thread_count >= MAX_THREADS_PER_TASK) {
+  41:             return false;
+  42:         }
+  43:         for (size_t i = 0; i < thread_count; ++i) {
+  44:             if (threads[i] == tid) {
+  45:                 return false; // Reject duplicate thread registration
+  46:             }
+  47:         }
+  48:         threads[thread_count++] = tid;
+  49:         return true;
+  50:     }
+  51: 
+  52:     bool remove_thread(ThreadId tid) {
+  53:         for (size_t i = 0; i < thread_count; ++i) {
+  54:             if (threads[i] == tid) {
+  55:                 for (size_t j = i; j < thread_count - 1; ++j) {
+  56:                     threads[j] = threads[j + 1];
+  57:                 }
+  58:                 threads[--thread_count] = 0;
+  59:                 return true;
+  60:             }
+  61:         }
+  62:         return false;
+  63:     }
+  64: 
+  65:     bool contains_thread(ThreadId tid) const {
+  66:         for (size_t i = 0; i < thread_count; ++i) {
+  67:             if (threads[i] == tid) return true;
+  68:         }
+  69:         return false;
+  70:     }
+  71: 
+  72:     void reset() {
+  73:         id = INVALID_TASK_ID;
+  74:         state = TaskState::Created;
+  75:         for (size_t i = 0; i < MAX_TASK_NAME_LEN; ++i) name[i] = 0;
+  76:         for (size_t i = 0; i < MAX_THREADS_PER_TASK; ++i) threads[i] = 0;
+  77:         thread_count = 0;
+  78:     }
+  79: };
+  80: 
+  81: bool validate_task_transition(TaskState current, TaskState target);
+  82: 
+  83: } // namespace aryntra::execution
+  84: 
+  85: #endif // ARYNTRA_KERNEL_EXECUTION_TASK_HPP
+
+--------------------------------------------------------------------------------
+FILE: kernel/include/execution/thread.hpp
+--------------------------------------------------------------------------------
+Line Count: 60
+   1: // Aryntra OS - Thread Control Block & Lifecycle Interface (MS-03.3)
+   2: #ifndef ARYNTRA_KERNEL_EXECUTION_THREAD_HPP
+   3: #define ARYNTRA_KERNEL_EXECUTION_THREAD_HPP
+   4: 
+   5: #include <stdint.h>
+   6: #include <stddef.h>
+   7: #include "task.hpp"
+   8: #include "stack.hpp"
+   9: #include "../arch/x86_64/thread_context.hpp"
+  10: 
+  11: namespace aryntra::execution {
+  12: 
+  13: constexpr ThreadId INVALID_THREAD_ID = 0;
+  14: 
+  15: enum class ThreadState : uint8_t {
+  16:     Created,    // Thread allocated with owned stack, context prepared
+  17:     Ready,      // Ready for execution dispatch
+  18:     Running,    // Currently executing (simulated / checked in MS-03.3)
+  19:     Blocked,    // Waiting on synchronization primitive or resource
+  20:     Terminated  // Execution ended, ready for stack release & teardown
+  21: };
+  22: 
+  23: const char* thread_state_name(ThreadState state);
+  24: 
+  25: using ThreadEntryPoint = void (*)(void* arg);
+  26: 
+  27: struct ThreadControlBlock {
+  28:     ThreadId                    id{INVALID_THREAD_ID};
+  29:     TaskId                      task_id{INVALID_TASK_ID};
+  30:     ThreadState                 state{ThreadState::Created};
+  31:     char                        name[MAX_TASK_NAME_LEN]{0};
+  32: 
+  33:     arch::x86_64::ThreadContext context{};
+  34:     KernelStack                 stack{};
+  35: 
+  36:     ThreadEntryPoint            entry_point{nullptr};
+  37:     void*                       argument{nullptr};
+  38: 
+  39:     bool is_valid() const {
+  40:         return id != INVALID_THREAD_ID && task_id != INVALID_TASK_ID && stack.is_valid();
+  41:     }
+  42: 
+  43:     void reset() {
+  44:         id = INVALID_THREAD_ID;
+  45:         task_id = INVALID_TASK_ID;
+  46:         state = ThreadState::Created;
+  47:         for (size_t i = 0; i < MAX_TASK_NAME_LEN; ++i) name[i] = 0;
+  48:         context = arch::x86_64::ThreadContext{};
+  49:         stack.reset();
+  50:         entry_point = nullptr;
+  51:         argument = nullptr;
+  52:     }
+  53: };
+  54: 
+  55: bool validate_thread_transition(ThreadState current, ThreadState target);
+  56: void initialize_thread_context(ThreadControlBlock& thread, ThreadEntryPoint entry, void* arg);
+  57: 
+  58: } // namespace aryntra::execution
+  59: 
+  60: #endif // ARYNTRA_KERNEL_EXECUTION_THREAD_HPP
+
+--------------------------------------------------------------------------------
+FILE: kernel/include/execution/stack.hpp
+--------------------------------------------------------------------------------
+Line Count: 103
+   1: // Aryntra OS - Kernel Execution Stack Interface (MS-03.3 / MS-03.4 / ADR-0005)
+   2: #ifndef ARYNTRA_KERNEL_EXECUTION_STACK_HPP
+   3: #define ARYNTRA_KERNEL_EXECUTION_STACK_HPP
+   4: 
+   5: #include <stdint.h>
+   6: #include <stddef.h>
+   7: #include "../memory/memory_types.hpp"
+   8: 
+   9: namespace aryntra::execution {
+  10: 
+  11: // Canonical virtual address space reservation for kernel stacks (PML4 Index 352)
+  12: constexpr uint64_t STACK_VIRTUAL_BASE         = 0xFFFFB00000000000ULL;
+  13: constexpr size_t   STACK_SLOT_SIZE            = 65536; // 64 KiB per slot (16 pages)
+  14: constexpr size_t   MAX_STACK_SLOTS            = 64;    // Bounded to MAX_REGISTRY_THREADS
+  15: constexpr size_t   DEFAULT_KERNEL_STACK_SIZE  = 16384; // 16 KiB usable capacity (4 pages)
+  16: constexpr size_t   MINIMUM_KERNEL_STACK_SIZE  = 4096;  // 4 KiB usable capacity (1 page)
+  17: constexpr size_t   MAXIMUM_KERNEL_STACK_SIZE  = STACK_SLOT_SIZE - memory::PAGE_SIZE; // 60 KiB (15 pages)
+  18: constexpr size_t   MAX_STACK_PAGES            = MAXIMUM_KERNEL_STACK_SIZE / memory::PAGE_SIZE; // 15
+  19: constexpr uint32_t INVALID_STACK_SLOT         = 0xFFFFFFFFU;
+  20: 
+  21: struct KernelStack {
+  22:     void*    base{nullptr};                  // Lowest virtual address of usable stack buffer
+  23:     size_t   size{0};                        // Usable byte capacity
+  24:     void*    top{nullptr};                   // Highest virtual address (base + size), initial stack growth origin
+  25:     void*    guard_page{nullptr};            // Lowest virtual address of 4 KiB unmapped guard page below base
+  26:     uint32_t slot_index{INVALID_STACK_SLOT}; // Reserved slot index [0..MAX_STACK_SLOTS - 1]
+  27:     bool     owned{false};                   // Explicit dynamic ownership flag
+  28: 
+  29:     // Explicit physical frame ledger ensuring verifiable physical ownership and zero leaks
+  30:     uint64_t frames[MAX_STACK_PAGES]{0};
+  31:     size_t   frame_count{0};
+  32: 
+  33:     bool is_valid() const {
+  34:         if (base == nullptr || top == nullptr || guard_page == nullptr || !owned) {
+  35:             return false;
+  36:         }
+  37:         if (slot_index >= MAX_STACK_SLOTS) {
+  38:             return false;
+  39:         }
+  40:         if (size < MINIMUM_KERNEL_STACK_SIZE || size > MAXIMUM_KERNEL_STACK_SIZE) {
+  41:             return false;
+  42:         }
+  43: 
+  44:         auto base_addr  = reinterpret_cast<uintptr_t>(base);
+  45:         auto top_addr   = reinterpret_cast<uintptr_t>(top);
+  46:         auto guard_addr = reinterpret_cast<uintptr_t>(guard_page);
+  47: 
+  48:         // Top must equal base + size
+  49:         if (top_addr != base_addr + size) {
+  50:             return false;
+  51:         }
+  52: 
+  53:         // Base must be exactly one 4 KiB page above the guard page
+  54:         if (base_addr != guard_addr + memory::PAGE_SIZE) {
+  55:             return false;
+  56:         }
+  57: 
+  58:         // Base must be page-aligned (4 KiB); top must be 16-byte aligned for SysV ABI
+  59:         if ((base_addr & memory::PAGE_MASK) != 0 || (top_addr & 0xF) != 0) {
+  60:             return false;
+  61:         }
+  62: 
+  63:         // Frame ledger count must match usable page count
+  64:         size_t expected_pages = size / memory::PAGE_SIZE;
+  65:         if (frame_count != expected_pages || frame_count == 0 || frame_count > MAX_STACK_PAGES) {
+  66:             return false;
+  67:         }
+  68: 
+  69:         for (size_t i = 0; i < frame_count; ++i) {
+  70:             if (frames[i] == 0 || (frames[i] & memory::PAGE_MASK) != 0) {
+  71:                 return false;
+  72:             }
+  73:         }
+  74: 
+  75:         return true;
+  76:     }
+  77: 
+  78:     void reset() {
+  79:         base        = nullptr;
+  80:         size        = 0;
+  81:         top         = nullptr;
+  82:         guard_page  = nullptr;
+  83:         slot_index  = INVALID_STACK_SLOT;
+  84:         owned       = false;
+  85:         frame_count = 0;
+  86:         for (size_t i = 0; i < MAX_STACK_PAGES; ++i) {
+  87:             frames[i] = 0;
+  88:         }
+  89:     }
+  90: };
+  91: 
+  92: // Guard-page-aware stack allocation, deallocation, and inspection operations
+  93: bool allocate_kernel_stack(KernelStack& out_stack, size_t size_bytes = DEFAULT_KERNEL_STACK_SIZE);
+  94: bool free_kernel_stack(KernelStack& stack);
+  95: bool validate_kernel_stack(const KernelStack& stack);
+  96: 
+  97: // Registry linkage & zero-allocation exception triage interface
+  98: bool register_stack_thread_owner(uint32_t slot_index, uint64_t thread_id);
+  99: bool check_stack_guard_violation(uint64_t fault_address, uint64_t& out_thread_id, uint32_t& out_slot);
+ 100: 
+ 101: } // namespace aryntra::execution
+ 102: 
+ 103: #endif // ARYNTRA_KERNEL_EXECUTION_STACK_HPP
+
+--------------------------------------------------------------------------------
+FILE: kernel/include/execution/registry.hpp
+--------------------------------------------------------------------------------
+Line Count: 63
+   1: // Aryntra OS - Execution Registry & Lifecycle Manager (MS-03.3)
+   2: #ifndef ARYNTRA_KERNEL_EXECUTION_REGISTRY_HPP
+   3: #define ARYNTRA_KERNEL_EXECUTION_REGISTRY_HPP
+   4: 
+   5: #include <stdint.h>
+   6: #include <stddef.h>
+   7: #include "task.hpp"
+   8: #include "thread.hpp"
+   9: #include "stack.hpp"
+  10: 
+  11: namespace aryntra::execution {
+  12: 
+  13: constexpr size_t MAX_REGISTRY_TASKS   = 32;
+  14: constexpr size_t MAX_REGISTRY_THREADS = 64;
+  15: 
+  16: class ExecutionRegistry {
+  17: public:
+  18:     static ExecutionRegistry& instance();
+  19: 
+  20:     bool initialize();
+  21:     bool is_initialized() const { return m_initialized; }
+  22: 
+  23:     // --- Task Lifecycle Management ---
+  24:     TaskId create_task(const char* name);
+  25:     TaskControlBlock* get_task(TaskId id);
+  26:     const TaskControlBlock* get_task(TaskId id) const;
+  27:     bool set_task_state(TaskId id, TaskState new_state);
+  28:     bool destroy_task(TaskId id);
+  29: 
+  30:     // --- Thread Lifecycle Management (Transactional) ---
+  31:     ThreadId create_thread(TaskId task_id,
+  32:                           const char* name,
+  33:                           ThreadEntryPoint entry,
+  34:                           void* arg,
+  35:                           size_t stack_size = DEFAULT_KERNEL_STACK_SIZE);
+  36:     ThreadControlBlock* get_thread(ThreadId id);
+  37:     const ThreadControlBlock* get_thread(ThreadId id) const;
+  38:     bool set_thread_state(ThreadId id, ThreadState new_state);
+  39:     bool destroy_thread(ThreadId id);
+  40: 
+  41:     // --- Subsystem Statistics & Inspection ---
+  42:     size_t active_task_count() const;
+  43:     size_t active_thread_count() const;
+  44:     void reset();
+  45: 
+  46:     // --- Subsystem Self-Test Suite ---
+  47:     bool run_self_test();
+  48: 
+  49: private:
+  50:     ExecutionRegistry() = default;
+  51: 
+  52:     TaskControlBlock   m_tasks[MAX_REGISTRY_TASKS]{};
+  53:     ThreadControlBlock m_threads[MAX_REGISTRY_THREADS]{};
+  54: 
+  55:     TaskId   m_next_task_id{1};
+  56:     ThreadId m_next_thread_id{1};
+  57: 
+  58:     bool     m_initialized{false};
+  59: };
+  60: 
+  61: } // namespace aryntra::execution
+  62: 
+  63: #endif // ARYNTRA_KERNEL_EXECUTION_REGISTRY_HPP
+
+--------------------------------------------------------------------------------
+FILE: kernel/execution/stack.cpp
+--------------------------------------------------------------------------------
+Line Count: 191
+   1: // Aryntra OS - Kernel Execution Stack Implementation (MS-03.3 / MS-03.4 / ADR-0005)
+   2: #include "../include/execution/stack.hpp"
+   3: #include "../include/memory/physical_memory.hpp"
+   4: #include "../include/memory/virtual_memory.hpp"
+   5: 
+   6: namespace aryntra::execution {
+   7: 
+   8: namespace {
+   9: 
+  10: struct StackSlotMetadata {
+  11:     bool     in_use{false};
+  12:     uint64_t thread_id{0};
+  13: };
+  14: 
+  15: StackSlotMetadata s_slots[MAX_STACK_SLOTS]{};
+  16: 
+  17: int32_t acquire_free_slot() {
+  18:     for (size_t i = 0; i < MAX_STACK_SLOTS; ++i) {
+  19:         if (!s_slots[i].in_use) {
+  20:             s_slots[i].in_use = true;
+  21:             s_slots[i].thread_id = 0;
+  22:             return static_cast<int32_t>(i);
+  23:         }
+  24:     }
+  25:     return -1;
+  26: }
+  27: 
+  28: void release_slot(uint32_t slot) {
+  29:     if (slot < MAX_STACK_SLOTS) {
+  30:         s_slots[slot].in_use = false;
+  31:         s_slots[slot].thread_id = 0;
+  32:     }
+  33: }
+  34: 
+  35: } // namespace
+  36: 
+  37: bool allocate_kernel_stack(KernelStack& out_stack, size_t size_bytes) {
+  38:     out_stack.reset();
+  39: 
+  40:     if (size_bytes < MINIMUM_KERNEL_STACK_SIZE) {
+  41:         size_bytes = MINIMUM_KERNEL_STACK_SIZE;
+  42:     }
+  43:     if (size_bytes > MAXIMUM_KERNEL_STACK_SIZE) {
+  44:         size_bytes = MAXIMUM_KERNEL_STACK_SIZE;
+  45:     }
+  46: 
+  47:     // Align usable stack size to 4 KiB page boundary (and thus to 16 bytes for ABI)
+  48:     size_bytes = memory::align_up(size_bytes, memory::PAGE_SIZE);
+  49:     size_t page_count = size_bytes / memory::PAGE_SIZE;
+  50: 
+  51:     if (page_count == 0 || page_count > MAX_STACK_PAGES) {
+  52:         return false;
+  53:     }
+  54: 
+  55:     int32_t slot = acquire_free_slot();
+  56:     if (slot < 0) {
+  57:         return false; // Virtual stack slot capacity reached
+  58:     }
+  59: 
+  60:     uint64_t slot_base   = STACK_VIRTUAL_BASE + (static_cast<uint64_t>(slot) * STACK_SLOT_SIZE);
+  61:     uint64_t guard_vaddr = slot_base;
+  62:     uint64_t usable_base = slot_base + memory::PAGE_SIZE;
+  63:     uint64_t usable_top  = usable_base + size_bytes;
+  64: 
+  65:     auto& pmm = memory::PhysicalMemoryManager::instance();
+  66:     auto& vmm = memory::VirtualMemoryManager::instance();
+  67: 
+  68:     if (!pmm.is_initialized() || !vmm.is_initialized()) {
+  69:         release_slot(static_cast<uint32_t>(slot));
+  70:         return false;
+  71:     }
+  72: 
+  73:     // Guard page remains intentionally unmapped (PTE = 0)
+  74:     // Map usable stack pages [usable_base, usable_top)
+  75:     bool mapping_failed = false;
+  76:     size_t mapped_count = 0;
+  77: 
+  78:     for (size_t i = 0; i < page_count; ++i) {
+  79:         uint64_t page_vaddr = usable_base + (i * memory::PAGE_SIZE);
+  80:         uint64_t phys_frame = 0;
+  81: 
+  82:         if (!pmm.allocate_frame(phys_frame)) {
+  83:             mapping_failed = true;
+  84:             break;
+  85:         }
+  86: 
+  87:         if (!vmm.map_page(page_vaddr, phys_frame, memory::PageFlags::WRITABLE)) {
+  88:             pmm.release_frame(phys_frame);
+  89:             mapping_failed = true;
+  90:             break;
+  91:         }
+  92: 
+  93:         out_stack.frames[i] = phys_frame;
+  94:         mapped_count++;
+  95:     }
+  96: 
+  97:     // Transactional Rollback on partial failure
+  98:     if (mapping_failed) {
+  99:         for (size_t i = mapped_count; i > 0; --i) {
+ 100:             size_t idx = i - 1;
+ 101:             uint64_t page_vaddr = usable_base + (idx * memory::PAGE_SIZE);
+ 102:             uint64_t phys_frame = out_stack.frames[idx];
+ 103: 
+ 104:             vmm.unmap_page(page_vaddr);
+ 105:             pmm.release_frame(phys_frame);
+ 106:             out_stack.frames[idx] = 0;
+ 107:         }
+ 108: 
+ 109:         release_slot(static_cast<uint32_t>(slot));
+ 110:         out_stack.reset();
+ 111:         return false;
+ 112:     }
+ 113: 
+ 114:     out_stack.base        = reinterpret_cast<void*>(usable_base);
+ 115:     out_stack.size        = size_bytes;
+ 116:     out_stack.top         = reinterpret_cast<void*>(usable_top);
+ 117:     out_stack.guard_page  = reinterpret_cast<void*>(guard_vaddr);
+ 118:     out_stack.slot_index  = static_cast<uint32_t>(slot);
+ 119:     out_stack.frame_count = mapped_count;
+ 120:     out_stack.owned       = true;
+ 121: 
+ 122:     if (!validate_kernel_stack(out_stack)) {
+ 123:         free_kernel_stack(out_stack);
+ 124:         return false;
+ 125:     }
+ 126: 
+ 127:     return true;
+ 128: }
+ 129: 
+ 130: bool free_kernel_stack(KernelStack& stack) {
+ 131:     if (!stack.owned || stack.base == nullptr || stack.slot_index >= MAX_STACK_SLOTS) {
+ 132:         return false;
+ 133:     }
+ 134: 
+ 135:     auto& pmm = memory::PhysicalMemoryManager::instance();
+ 136:     auto& vmm = memory::VirtualMemoryManager::instance();
+ 137: 
+ 138:     uint64_t usable_base = reinterpret_cast<uint64_t>(stack.base);
+ 139:     size_t count = stack.frame_count;
+ 140: 
+ 141:     // Unmap virtual pages and return physical frames to PMM
+ 142:     for (size_t i = 0; i < count; ++i) {
+ 143:         uint64_t page_vaddr = usable_base + (i * memory::PAGE_SIZE);
+ 144:         uint64_t phys_frame = stack.frames[i];
+ 145: 
+ 146:         if (phys_frame != 0) {
+ 147:             vmm.unmap_page(page_vaddr);
+ 148:             pmm.release_frame(phys_frame);
+ 149:         }
+ 150:     }
+ 151: 
+ 152:     release_slot(stack.slot_index);
+ 153:     stack.reset();
+ 154: 
+ 155:     return true;
+ 156: }
+ 157: 
+ 158: bool validate_kernel_stack(const KernelStack& stack) {
+ 159:     return stack.is_valid();
+ 160: }
+ 161: 
+ 162: bool register_stack_thread_owner(uint32_t slot_index, uint64_t thread_id) {
+ 163:     if (slot_index >= MAX_STACK_SLOTS) {
+ 164:         return false;
+ 165:     }
+ 166:     s_slots[slot_index].thread_id = thread_id;
+ 167:     return true;
+ 168: }
+ 169: 
+ 170: bool check_stack_guard_violation(uint64_t fault_address, uint64_t& out_thread_id, uint32_t& out_slot) {
+ 171:     constexpr uint64_t STACK_WINDOW_END = STACK_VIRTUAL_BASE + (MAX_STACK_SLOTS * STACK_SLOT_SIZE);
+ 172: 
+ 173:     if (fault_address < STACK_VIRTUAL_BASE || fault_address >= STACK_WINDOW_END) {
+ 174:         return false;
+ 175:     }
+ 176: 
+ 177:     uint64_t offset_in_window = fault_address - STACK_VIRTUAL_BASE;
+ 178:     uint32_t slot = static_cast<uint32_t>(offset_in_window / STACK_SLOT_SIZE);
+ 179:     uint64_t offset_in_slot   = offset_in_window % STACK_SLOT_SIZE;
+ 180: 
+ 181:     // Guard page occupies [offset 0, offset 4096) within each slot
+ 182:     if (offset_in_slot < memory::PAGE_SIZE) {
+ 183:         out_slot      = slot;
+ 184:         out_thread_id = (slot < MAX_STACK_SLOTS) ? s_slots[slot].thread_id : 0;
+ 185:         return true;
+ 186:     }
+ 187: 
+ 188:     return false;
+ 189: }
+ 190: 
+ 191: } // namespace aryntra::execution
+
+--------------------------------------------------------------------------------
+FILE: kernel/execution/registry.cpp
+--------------------------------------------------------------------------------
+Line Count: 363
+   1: // Aryntra OS - Execution Registry & Lifecycle Manager Implementation (MS-03.3 / MS-03.4)
+   2: #include "../include/execution/registry.hpp"
+   3: #include "../include/serial.hpp"
+   4: #include "../include/memory/virtual_memory.hpp"
+   5: 
+   6: namespace aryntra::execution {
+   7: 
+   8: namespace {
+   9: 
+  10: void safe_string_copy(char* dest, const char* src, size_t max_len) {
+  11:     if (dest == nullptr || max_len == 0) return;
+  12:     size_t i = 0;
+  13:     if (src != nullptr) {
+  14:         while (i < max_len - 1 && src[i] != '\0') {
+  15:             dest[i] = src[i];
+  16:             i++;
+  17:         }
+  18:     }
+  19:     dest[i] = '\0';
+  20: }
+  21: 
+  22: } // namespace
+  23: 
+  24: ExecutionRegistry& ExecutionRegistry::instance() {
+  25:     static ExecutionRegistry s_instance;
+  26:     return s_instance;
+  27: }
+  28: 
+  29: bool ExecutionRegistry::initialize() {
+  30:     reset();
+  31:     m_initialized = true;
+  32:     return true;
+  33: }
+  34: 
+  35: void ExecutionRegistry::reset() {
+  36:     for (size_t i = 0; i < MAX_REGISTRY_THREADS; ++i) {
+  37:         if (m_threads[i].id != INVALID_THREAD_ID && m_threads[i].stack.owned) {
+  38:             free_kernel_stack(m_threads[i].stack);
+  39:         }
+  40:         m_threads[i].reset();
+  41:     }
+  42: 
+  43:     for (size_t i = 0; i < MAX_REGISTRY_TASKS; ++i) {
+  44:         m_tasks[i].reset();
+  45:     }
+  46: 
+  47:     m_next_task_id   = 1;
+  48:     m_next_thread_id = 1;
+  49: }
+  50: 
+  51: TaskId ExecutionRegistry::create_task(const char* name) {
+  52:     if (!m_initialized) return INVALID_TASK_ID;
+  53: 
+  54:     // Find free task slot
+  55:     TaskControlBlock* slot = nullptr;
+  56:     for (size_t i = 0; i < MAX_REGISTRY_TASKS; ++i) {
+  57:         if (m_tasks[i].id == INVALID_TASK_ID) {
+  58:             slot = &m_tasks[i];
+  59:             break;
+  60:         }
+  61:     }
+  62: 
+  63:     if (slot == nullptr) {
+  64:         return INVALID_TASK_ID; // Registry task capacity reached
+  65:     }
+  66: 
+  67:     TaskId new_id = m_next_task_id++;
+  68:     slot->id = new_id;
+  69:     slot->state = TaskState::Created;
+  70:     slot->thread_count = 0;
+  71:     safe_string_copy(slot->name, name, MAX_TASK_NAME_LEN);
+  72: 
+  73:     return new_id;
+  74: }
+  75: 
+  76: TaskControlBlock* ExecutionRegistry::get_task(TaskId id) {
+  77:     if (!m_initialized || id == INVALID_TASK_ID) return nullptr;
+  78:     for (size_t i = 0; i < MAX_REGISTRY_TASKS; ++i) {
+  79:         if (m_tasks[i].id == id) {
+  80:             return &m_tasks[i];
+  81:         }
+  82:     }
+  83:     return nullptr;
+  84: }
+  85: 
+  86: const TaskControlBlock* ExecutionRegistry::get_task(TaskId id) const {
+  87:     if (!m_initialized || id == INVALID_TASK_ID) return nullptr;
+  88:     for (size_t i = 0; i < MAX_REGISTRY_TASKS; ++i) {
+  89:         if (m_tasks[i].id == id) {
+  90:             return &m_tasks[i];
+  91:         }
+  92:     }
+  93:     return nullptr;
+  94: }
+  95: 
+  96: bool ExecutionRegistry::set_task_state(TaskId id, TaskState new_state) {
+  97:     auto* task = get_task(id);
+  98:     if (task == nullptr) return false;
+  99: 
+ 100:     if (!validate_task_transition(task->state, new_state)) {
+ 101:         return false;
+ 102:     }
+ 103: 
+ 104:     task->state = new_state;
+ 105:     return true;
+ 106: }
+ 107: 
+ 108: bool ExecutionRegistry::destroy_task(TaskId id) {
+ 109:     auto* task = get_task(id);
+ 110:     if (task == nullptr) return false;
+ 111: 
+ 112:     // Destroy all remaining child threads owned by this task
+ 113:     for (size_t i = 0; i < task->thread_count; ++i) {
+ 114:         ThreadId child_tid = task->threads[i];
+ 115:         if (child_tid != INVALID_THREAD_ID) {
+ 116:             auto* child = get_thread(child_tid);
+ 117:             if (child != nullptr) {
+ 118:                 if (child->stack.owned) {
+ 119:                     free_kernel_stack(child->stack);
+ 120:                 }
+ 121:                 child->reset();
+ 122:             }
+ 123:         }
+ 124:     }
+ 125: 
+ 126:     task->reset();
+ 127:     return true;
+ 128: }
+ 129: 
+ 130: ThreadId ExecutionRegistry::create_thread(TaskId task_id,
+ 131:                                           const char* name,
+ 132:                                           ThreadEntryPoint entry,
+ 133:                                           void* arg,
+ 134:                                           size_t stack_size) {
+ 135:     if (!m_initialized) return INVALID_THREAD_ID;
+ 136: 
+ 137:     // 1. Transactional Validation: Parent task must exist
+ 138:     auto* parent_task = get_task(task_id);
+ 139:     if (parent_task == nullptr) {
+ 140:         return INVALID_THREAD_ID;
+ 141:     }
+ 142: 
+ 143:     // 2. Transactional Validation: Task must have room for another thread
+ 144:     if (parent_task->thread_count >= MAX_THREADS_PER_TASK) {
+ 145:         return INVALID_THREAD_ID;
+ 146:     }
+ 147: 
+ 148:     // 3. Find free thread slot
+ 149:     ThreadControlBlock* slot = nullptr;
+ 150:     for (size_t i = 0; i < MAX_REGISTRY_THREADS; ++i) {
+ 151:         if (m_threads[i].id == INVALID_THREAD_ID) {
+ 152:             slot = &m_threads[i];
+ 153:             break;
+ 154:         }
+ 155:     }
+ 156: 
+ 157:     if (slot == nullptr) {
+ 158:         return INVALID_THREAD_ID; // Registry thread capacity reached
+ 159:     }
+ 160: 
+ 161:     // 4. Allocate dynamic kernel execution stack in dedicated virtual window with guard page
+ 162:     KernelStack stack;
+ 163:     if (!allocate_kernel_stack(stack, stack_size)) {
+ 164:         return INVALID_THREAD_ID; // Stack allocation failed, no resources acquired
+ 165:     }
+ 166: 
+ 167:     // 5. Transactional Linkage to parent task
+ 168:     ThreadId new_id = m_next_thread_id++;
+ 169:     if (!parent_task->add_thread(new_id)) {
+ 170:         // Rollback: release stack and abort
+ 171:         free_kernel_stack(stack);
+ 172:         return INVALID_THREAD_ID;
+ 173:     }
+ 174: 
+ 175:     // 6. Register thread owner for stack guard triage
+ 176:     register_stack_thread_owner(stack.slot_index, new_id);
+ 177: 
+ 178:     // 7. Commit descriptor state
+ 179:     slot->id      = new_id;
+ 180:     slot->task_id = task_id;
+ 181:     slot->state   = ThreadState::Created;
+ 182:     slot->stack   = stack;
+ 183:     safe_string_copy(slot->name, name, MAX_TASK_NAME_LEN);
+ 184: 
+ 185:     // 8. Initialize CPU execution context
+ 186:     initialize_thread_context(*slot, entry, arg);
+ 187: 
+ 188:     return new_id;
+ 189: }
+ 190: 
+ 191: ThreadControlBlock* ExecutionRegistry::get_thread(ThreadId id) {
+ 192:     if (!m_initialized || id == INVALID_THREAD_ID) return nullptr;
+ 193:     for (size_t i = 0; i < MAX_REGISTRY_THREADS; ++i) {
+ 194:         if (m_threads[i].id == id) {
+ 195:             return &m_threads[i];
+ 196:         }
+ 197:     }
+ 198:     return nullptr;
+ 199: }
+ 200: 
+ 201: const ThreadControlBlock* ExecutionRegistry::get_thread(ThreadId id) const {
+ 202:     if (!m_initialized || id == INVALID_THREAD_ID) return nullptr;
+ 203:     for (size_t i = 0; i < MAX_REGISTRY_THREADS; ++i) {
+ 204:         if (m_threads[i].id == id) {
+ 205:             return &m_threads[i];
+ 206:         }
+ 207:     }
+ 208:     return nullptr;
+ 209: }
+ 210: 
+ 211: bool ExecutionRegistry::set_thread_state(ThreadId id, ThreadState new_state) {
+ 212:     auto* thread = get_thread(id);
+ 213:     if (thread == nullptr) return false;
+ 214: 
+ 215:     if (!validate_thread_transition(thread->state, new_state)) {
+ 216:         return false;
+ 217:     }
+ 218: 
+ 219:     thread->state = new_state;
+ 220:     return true;
+ 221: }
+ 222: 
+ 223: bool ExecutionRegistry::destroy_thread(ThreadId id) {
+ 224:     auto* thread = get_thread(id);
+ 225:     if (thread == nullptr) return false;
+ 226: 
+ 227:     // Unlink from parent task
+ 228:     auto* parent = get_task(thread->task_id);
+ 229:     if (parent != nullptr) {
+ 230:         parent->remove_thread(id);
+ 231:     }
+ 232: 
+ 233:     // Release dynamic kernel execution stack (unmaps virtual pages & returns PMM frames)
+ 234:     if (thread->stack.owned) {
+ 235:         free_kernel_stack(thread->stack);
+ 236:     }
+ 237: 
+ 238:     // Clear descriptor
+ 239:     thread->reset();
+ 240:     return true;
+ 241: }
+ 242: 
+ 243: size_t ExecutionRegistry::active_task_count() const {
+ 244:     size_t count = 0;
+ 245:     for (size_t i = 0; i < MAX_REGISTRY_TASKS; ++i) {
+ 246:         if (m_tasks[i].id != INVALID_TASK_ID) count++;
+ 247:     }
+ 248:     return count;
+ 249: }
+ 250: 
+ 251: size_t ExecutionRegistry::active_thread_count() const {
+ 252:     size_t count = 0;
+ 253:     for (size_t i = 0; i < MAX_REGISTRY_THREADS; ++i) {
+ 254:         if (m_threads[i].id != INVALID_THREAD_ID) count++;
+ 255:     }
+ 256:     return count;
+ 257: }
+ 258: 
+ 259: // Dummy entry point for self-testing
+ 260: static void test_thread_entry(void* arg) {
+ 261:     (void)arg;
+ 262: }
+ 263: 
+ 264: bool ExecutionRegistry::run_self_test() {
+ 265:     using namespace aryntra::kernel::serial;
+ 266:     auto& vmm = memory::VirtualMemoryManager::instance();
+ 267: 
+ 268:     write_line("[EXECMGR] Execution management initialization started");
+ 269: 
+ 270:     reset();
+ 271: 
+ 272:     // 1. Task Creation & Lookup Test
+ 273:     TaskId t1 = create_task("test_task_1");
+ 274:     if (t1 == INVALID_TASK_ID) return false;
+ 275:     auto* task1 = get_task(t1);
+ 276:     if (task1 == nullptr || task1->id != t1 || task1->state != TaskState::Created) return false;
+ 277:     write_line("[EXECMGR] Task creation verified");
+ 278: 
+ 279:     // 2. Thread Creation & Protected Stack Allocation Test
+ 280:     ThreadId th1 = create_thread(t1, "test_thread_1", test_thread_entry, reinterpret_cast<void*>(0xCAFE), 16384);
+ 281:     if (th1 == INVALID_THREAD_ID) return false;
+ 282:     auto* thread1 = get_thread(th1);
+ 283:     if (thread1 == nullptr || thread1->id != th1) return false;
+ 284:     write_line("[EXECMGR] Thread creation with dynamic stack verified");
+ 285: 
+ 286:     // 3. Stack Bounds, Guard Page & 16-Byte Alignment Verification
+ 287:     if (!thread1->stack.is_valid()) return false;
+ 288:     if (thread1->stack.guard_page == nullptr) return false;
+ 289:     if ((reinterpret_cast<uintptr_t>(thread1->stack.top) & 0xF) != 0) return false;
+ 290:     if (thread1->context.rsp != (reinterpret_cast<uint64_t>(thread1->stack.top) - 16)) return false;
+ 291:     if (thread1->context.rip != reinterpret_cast<uint64_t>(test_thread_entry)) return false;
+ 292:     if (thread1->context.rdi != 0xCAFE) return false;
+ 293: 
+ 294:     // Verify VMM mapping status: Guard page MUST NOT translate, usable base MUST translate
+ 295:     uint64_t guard_phys = 0;
+ 296:     if (vmm.translate(reinterpret_cast<uint64_t>(thread1->stack.guard_page), guard_phys)) {
+ 297:         return false; // Guard page must be unmapped
+ 298:     }
+ 299:     uint64_t usable_phys = 0;
+ 300:     if (!vmm.translate(reinterpret_cast<uint64_t>(thread1->stack.base), usable_phys)) {
+ 301:         return false; // Usable stack base must be mapped
+ 302:     }
+ 303:     if (usable_phys != thread1->stack.frames[0]) {
+ 304:         return false; // Virtual translation must match physical ledger
+ 305:     }
+ 306: 
+ 307:     write_line("[EXECMGR] Stack bounds and 16-byte alignment verified");
+ 308: 
+ 309:     // 4. Thread-to-Task Ownership Validation
+ 310:     if (thread1->task_id != t1 || !task1->contains_thread(th1)) return false;
+ 311:     write_line("[EXECMGR] Thread-to-task ownership validated");
+ 312: 
+ 313:     // 5. Valid Lifecycle State Transitions
+ 314:     if (!set_thread_state(th1, ThreadState::Ready)) return false;
+ 315:     if (!set_thread_state(th1, ThreadState::Running)) return false;
+ 316:     if (!set_thread_state(th1, ThreadState::Blocked)) return false;
+ 317:     if (!set_thread_state(th1, ThreadState::Ready)) return false;
+ 318:     if (!set_thread_state(th1, ThreadState::Running)) return false;
+ 319:     if (!set_thread_state(th1, ThreadState::Terminated)) return false;
+ 320: 
+ 321:     if (!set_task_state(t1, TaskState::Active)) return false;
+ 322:     if (!set_task_state(t1, TaskState::Terminating)) return false;
+ 323:     if (!set_task_state(t1, TaskState::Terminated)) return false;
+ 324:     write_line("[EXECMGR] Valid lifecycle state transitions verified");
+ 325: 
+ 326:     // 6. Invalid Lifecycle State Transitions Rejected
+ 327:     if (set_thread_state(th1, ThreadState::Ready)) return false; // Terminated cannot resurrect
+ 328:     if (set_task_state(t1, TaskState::Active)) return false;     // Terminated cannot resurrect
+ 329:     write_line("[EXECMGR] Invalid lifecycle transitions rejected");
+ 330: 
+ 331:     // 7. Cleanup first test objects
+ 332:     if (!destroy_thread(th1)) return false;
+ 333:     if (!destroy_task(t1)) return false;
+ 334:     if (active_task_count() != 0 || active_thread_count() != 0) return false;
+ 335: 
+ 336:     // 8. Transactional Creation Rollback on Failure
+ 337:     // Attempting to create a thread for non-existent task must fail and acquire no resources
+ 338:     ThreadId bad_th = create_thread(9999, "bad_thread", test_thread_entry, nullptr, 16384);
+ 339:     if (bad_th != INVALID_THREAD_ID || active_thread_count() != 0) return false;
+ 340:     write_line("[EXECMGR] Transactional creation rollback on failure verified");
+ 341: 
+ 342:     // 9. Repeated Create/Destroy Stress Cycle
+ 343:     for (size_t cycle = 0; cycle < 10; ++cycle) {
+ 344:         TaskId task = create_task("stress_task");
+ 345:         if (task == INVALID_TASK_ID) return false;
+ 346: 
+ 347:         ThreadId thread_a = create_thread(task, "stress_th_a", test_thread_entry, nullptr, 8192);
+ 348:         ThreadId thread_b = create_thread(task, "stress_th_b", test_thread_entry, nullptr, 16384);
+ 349:         if (thread_a == INVALID_THREAD_ID || thread_b == INVALID_THREAD_ID) return false;
+ 350: 
+ 351:         if (!destroy_thread(thread_a)) return false;
+ 352:         if (!destroy_thread(thread_b)) return false;
+ 353:         if (!destroy_task(task)) return false;
+ 354:     }
+ 355: 
+ 356:     if (active_task_count() != 0 || active_thread_count() != 0) return false;
+ 357:     write_line("[EXECMGR] Repeated create/destroy cycle stress test passed");
+ 358: 
+ 359:     write_line("[STATUS] Aryntra execution foundation operational");
+ 360:     return true;
+ 361: }
+ 362: 
+ 363: } // namespace aryntra::execution
