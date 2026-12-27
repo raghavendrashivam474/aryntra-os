@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 Aryntra OS — Build & Verification Orchestration Engine (MS-02.1, MS-02.2, MS-02.3, MS-02.4)
 Cross-platform build system for x86-64 freestanding prototype, bootable
@@ -229,6 +229,10 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
     stubs_obj = BUILD_DIR / "interrupt_stubs.o"
     tc.run_cmd([tc.nasm, "-f", "elf64", str(stubs_asm), "-o", str(stubs_obj)], "NASM interrupt stubs assembly")
 
+    ctx_asm = REPO_ROOT / "kernel" / "arch" / "x86_64" / "context_switch.asm"
+    ctx_obj = BUILD_DIR / "context_switch.o"
+    tc.run_cmd([tc.nasm, "-f", "elf64", str(ctx_asm), "-o", str(ctx_obj)], "NASM context switch assembly")
+
     # 2. C++ source files
     cpp_sources = [
         ("boot/handoff.cpp", "boot_handoff.o"),
@@ -246,7 +250,11 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
                 ("kernel/execution/stack.cpp", "kernel_exec_stack.o"),
         ("kernel/execution/task.cpp", "kernel_exec_task.o"),
         ("kernel/execution/thread.cpp", "kernel_exec_thread.o"),
-        ("kernel/execution/registry.cpp", "kernel_exec_registry.o"),
+                ("kernel/execution/registry.cpp", "kernel_exec_registry.o"),
+                ("kernel/execution/context_switch_test.cpp", "kernel_context_switch_test.o"),
+        ("kernel/execution/scheduler.cpp", "kernel_scheduler.o"),
+                ("kernel/execution/scheduler_test.cpp", "kernel_scheduler_test.o"),
+        ("kernel/execution/preemption_test.cpp", "kernel_preemption_test.o"),
         ("kernel/panic.cpp", "kernel_panic.o"),
         ("kernel/main.cpp", "kernel_main.o"),
     ]
@@ -266,7 +274,7 @@ def build_kernel_objects(tc: Toolchain, extra_defines=None):
         "-Wextra",
     ] + extra_defines
 
-    objects = [entry_obj, stubs_obj]
+    objects = [entry_obj, stubs_obj, ctx_obj]
     for src_rel, obj_name in cpp_sources:
         src_path = REPO_ROOT / src_rel
         obj_path = BUILD_DIR / obj_name
@@ -892,6 +900,198 @@ def run_exception_verification(tc: Toolchain, timeout_seconds=5):
 # ---------------------------------------------------------------------------
 # MS-03.4: Controlled Kernel Stack Guard Page Fault (#PF) Verification
 # ---------------------------------------------------------------------------
+
+
+
+def run_preemption_verification(tc: Toolchain, timeout_seconds=15):
+    print("\n" + "=" * 60)
+    print("   MS-04 TIMER-DRIVEN PREEMPTION VERIFICATION SUITE")
+    print("=" * 60)
+
+    # 1. Build test kernel ELF with ARYNTRA_TEST_PREEMPTION defined
+    preempt_elf = build_kernel_elf(tc, out_name="aryntra_kernel_preempt_test.elf", extra_defines=["-DARYNTRA_TEST_PREEMPTION"])
+
+    # 2. Package test disk image
+    preempt_img = build_disk_image(tc, kernel_elf_name="aryntra_kernel_preempt_test.elf", img_name="aryntra_preempt_test.img")
+
+    serial_log = BUILD_DIR / "serial_preempt_test.log"
+    if serial_log.exists():
+        serial_log.unlink()
+
+    print(f"[*] Running preemption test in QEMU ({tc.qemu})...")
+    qemu_cmd = [
+        tc.qemu,
+        "-M", "q35",
+        "-cpu", "qemu64",
+        "-m", "512M",
+        "-drive", f"file={preempt_img},format=raw,if=ide",
+        "-serial", f"file:{serial_log}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown"
+    ]
+
+    proc = subprocess.Popen(qemu_cmd)
+    t0 = time.time()
+    passed = False
+    log_content = ""
+
+    try:
+        while time.time() - t0 < timeout_seconds:
+            if serial_log.exists():
+                try:
+                    log_content = serial_log.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+
+                if "[+] PASS: MS-04 PREEMPTIVE SCHEDULING VERIFIED" in log_content:
+                    passed = True
+                    break
+                if "[-] FAIL:" in log_content or "PANIC" in log_content:
+                    break
+            time.sleep(0.2)
+    finally:
+        proc.kill()
+        proc.wait()
+
+    print("\n" + "=" * 60)
+    print("--- QEMU Serial Console Capture (Preemption Test) ---")
+    print("=" * 60)
+    print(log_content.strip())
+    print("=" * 60)
+
+    if passed:
+        print("[+] SUCCESS: Timer-Driven Preemption Verification PASSED (100% matched)")
+    else:
+        print("[-] FAILURE: Timer-Driven Preemption Verification FAILED or timed out", file=sys.stderr)
+        sys.exit(1)
+
+def run_scheduler_verification(tc: Toolchain, timeout_seconds=15):
+    print("\n" + "=" * 60)
+    print("   MS-04 ROUND-ROBIN SCHEDULER VERIFICATION SUITE")
+    print("=" * 60)
+
+    # 1. Build test kernel ELF with ARYNTRA_TEST_SCHEDULER defined
+    sched_elf = build_kernel_elf(tc, out_name="aryntra_kernel_sched_test.elf", extra_defines=["-DARYNTRA_TEST_SCHEDULER"])
+
+    # 2. Package test disk image
+    sched_img = build_disk_image(tc, kernel_elf_name="aryntra_kernel_sched_test.elf", img_name="aryntra_sched_test.img")
+
+    serial_log = BUILD_DIR / "serial_sched_test.log"
+    if serial_log.exists():
+        serial_log.unlink()
+
+    print(f"[*] Running scheduler test in QEMU ({tc.qemu})...")
+    qemu_cmd = [
+        tc.qemu,
+        "-M", "q35",
+        "-cpu", "qemu64",
+        "-m", "512M",
+        "-drive", f"file={sched_img},format=raw,if=ide",
+        "-serial", f"file:{serial_log}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown"
+    ]
+
+    proc = subprocess.Popen(qemu_cmd)
+    t0 = time.time()
+    passed = False
+    log_content = ""
+
+    try:
+        while time.time() - t0 < timeout_seconds:
+            if serial_log.exists():
+                try:
+                    log_content = serial_log.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+
+                if "[+] PASS: MS-04 ROUND-ROBIN SCHEDULER VERIFIED" in log_content:
+                    passed = True
+                    break
+                if "[-] FAIL:" in log_content or "PANIC" in log_content:
+                    break
+            time.sleep(0.2)
+    finally:
+        proc.kill()
+        proc.wait()
+
+    print("\n" + "=" * 60)
+    print("--- QEMU Serial Console Capture (Scheduler Test) ---")
+    print("=" * 60)
+    print(log_content.strip())
+    print("=" * 60)
+
+    if passed:
+        print("[+] SUCCESS: Round-Robin Scheduler Verification PASSED (100% matched)")
+    else:
+        print("[-] FAILURE: Round-Robin Scheduler Verification FAILED or timed out", file=sys.stderr)
+        sys.exit(1)
+
+def run_context_switch_verification(tc: Toolchain, timeout_seconds=15):
+    print("\n" + "=" * 60)
+    print("   MS-04 COOPERATIVE CONTEXT SWITCH VERIFICATION SUITE")
+    print("=" * 60)
+
+    # 1. Build test kernel ELF with ARYNTRA_TEST_CONTEXT_SWITCH defined
+    cs_elf = build_kernel_elf(tc, out_name="aryntra_kernel_cs_test.elf", extra_defines=["-DARYNTRA_TEST_CONTEXT_SWITCH"])
+
+    # 2. Package test disk image
+    cs_img = build_disk_image(tc, kernel_elf_name="aryntra_kernel_cs_test.elf", img_name="aryntra_cs_test.img")
+
+    serial_log = BUILD_DIR / "serial_cs_test.log"
+    if serial_log.exists():
+        serial_log.unlink()
+
+    print(f"[*] Running context switch test in QEMU ({tc.qemu})...")
+    qemu_cmd = [
+        tc.qemu,
+        "-M", "q35",
+        "-cpu", "qemu64",
+        "-m", "512M",
+        "-drive", f"file={cs_img},format=raw,if=ide",
+        "-serial", f"file:{serial_log}",
+        "-display", "none",
+        "-no-reboot",
+        "-no-shutdown"
+    ]
+
+    proc = subprocess.Popen(qemu_cmd)
+    t0 = time.time()
+    passed = False
+    log_content = ""
+
+    try:
+        while time.time() - t0 < timeout_seconds:
+            if serial_log.exists():
+                try:
+                    log_content = serial_log.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    pass
+
+                if "[+] PASS: MS-04 COOPERATIVE CONTEXT SWITCH VERIFIED" in log_content:
+                    passed = True
+                    break
+                if "[-] FAIL:" in log_content or "PANIC" in log_content:
+                    break
+            time.sleep(0.2)
+    finally:
+        proc.kill()
+        proc.wait()
+
+    print("\n" + "=" * 60)
+    print("--- QEMU Serial Console Capture (Context Switch Test) ---")
+    print("=" * 60)
+    print(log_content.strip())
+    print("=" * 60)
+
+    if passed:
+        print("[+] SUCCESS: Cooperative Context Switch Verification PASSED (100% matched)")
+    else:
+        print("[-] FAILURE: Context Switch Verification FAILED or timed out", file=sys.stderr)
+        sys.exit(1)
+
 def run_stack_guard_verification(tc: Toolchain, timeout_seconds=15):
     print("\n" + "=" * 60)
     print("   MS-03.4 CONTROLLED STACK GUARD (#PF) VERIFICATION SUITE")
@@ -1011,7 +1211,7 @@ def main():
     parser = argparse.ArgumentParser(description="Aryntra OS Build & Verification Orchestration Engine (MS-02.1 - MS-02.4)")
     parser.add_argument(
         "--target",
-        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "stack-guard-verify", "run", "run-uefi", "debug", "clean"],
+        choices=["all", "asm", "cpp", "rust", "link", "kernel", "image", "verify", "boot-verify", "uefi-verify", "exception-verify", "stack-guard-verify", "context-switch-verify", "scheduler-verify", "preemption-verify", "run", "run-uefi", "debug", "clean"],
         default="all",
         help="Target subsystem to build or execute",
     )
@@ -1042,6 +1242,12 @@ def main():
         run_uefi_verification(tc)
     elif args.target == "exception-verify":
         run_exception_verification(tc)
+    elif args.target == "preemption-verify":
+        run_preemption_verification(tc)
+    elif args.target == "scheduler-verify":
+        run_scheduler_verification(tc)
+    elif args.target == "context-switch-verify":
+        run_context_switch_verification(tc)
     elif args.target == "stack-guard-verify":
         run_stack_guard_verification(tc)
     elif args.target == "run-uefi":

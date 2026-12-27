@@ -1,4 +1,4 @@
-﻿// Aryntra OS - Exception & Hardware IRQ Dispatcher Implementation (MS-02.4, MS-03.1)
+// Aryntra OS - Exception & Hardware IRQ Dispatcher Implementation (MS-02.4, MS-03.1)
 #include "../../include/arch/x86_64/interrupts.hpp"
 #include "../../include/arch/x86_64/gdt.hpp"
 #include "../../include/arch/x86_64/tss.hpp"
@@ -6,6 +6,7 @@
 #include "../../include/arch/x86_64/apic/local_apic.hpp"
 #include "../../include/serial.hpp"
 #include "../../include/execution/stack.hpp"
+#include "../../include/execution/scheduler.hpp"
 #include "../../include/panic.hpp"
 
 // External stub tables defined in interrupt_stubs.asm
@@ -323,4 +324,9 @@ extern "C" void irq_dispatcher(aryntra::arch::x86_64::ExceptionFrame* frame) {
 
     // 4. Send End of Interrupt (EOI) to Local APIC
     apic::LocalApic::instance().send_eoi();
+
+    // 5. Timer-Driven Preemptive Scheduling Hook (MS-04 WP-05)
+    if (vector == apic::VectorAllocation::LAPIC_TIMER) {
+        aryntra::execution::Scheduler::instance().on_timer_tick();
+    }
 }

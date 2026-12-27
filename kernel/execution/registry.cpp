@@ -1,7 +1,8 @@
-﻿// Aryntra OS - Execution Registry & Lifecycle Manager Implementation (MS-03.3 / MS-03.4)
+// Aryntra OS - Execution Registry & Lifecycle Manager Implementation (MS-03.3 / MS-03.4)
 #include "../include/execution/registry.hpp"
 #include "../include/serial.hpp"
 #include "../include/memory/virtual_memory.hpp"
+#include "../include/arch/x86_64/context_switch.hpp"
 
 namespace aryntra::execution {
 
@@ -288,7 +289,9 @@ bool ExecutionRegistry::run_self_test() {
     if (thread1->stack.guard_page == nullptr) return false;
     if ((reinterpret_cast<uintptr_t>(thread1->stack.top) & 0xF) != 0) return false;
     if (thread1->context.rsp != (reinterpret_cast<uint64_t>(thread1->stack.top) - 16)) return false;
-    if (thread1->context.rip != reinterpret_cast<uint64_t>(test_thread_entry)) return false;
+    if (thread1->context.rip != reinterpret_cast<uint64_t>(aryntra_thread_entry_trampoline)) return false;
+    if (thread1->context.r12 != reinterpret_cast<uint64_t>(test_thread_entry)) return false;
+    if (thread1->entry_point != test_thread_entry) return false;
     if (thread1->context.rdi != 0xCAFE) return false;
 
     // Verify VMM mapping status: Guard page MUST NOT translate, usable base MUST translate

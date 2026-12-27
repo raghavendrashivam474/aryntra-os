@@ -1,4 +1,4 @@
-﻿// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.2)
+// Aryntra OS - Early x86-64 Kernel Entry & Initialization Sequence (MS-02.1 - MS-03.2)
 #include <stddef.h>
 #include <stdint.h>
 #include "include/boot_info.hpp"
@@ -13,6 +13,9 @@
 #include "include/arch/x86_64/apic/io_apic.hpp"
 #include "include/arch/x86_64/timer/lapic_timer.hpp"
 #include "include/execution/registry.hpp"
+#include "include/execution/context_switch_test.hpp"
+#include "include/execution/scheduler_test.hpp"
+#include "include/execution/preemption_test.hpp"
 
 extern "C" int rust_runtime_prototype_add(int a, int b);
 
@@ -334,6 +337,15 @@ namespace aryntra::kernel {
     serial::write_line("[STATUS] Timer infrastructure operational");
     serial::write_line("");
 
+#ifdef ARYNTRA_TEST_CONTEXT_SWITCH
+    execution::run_context_switch_test();
+#endif
+#ifdef ARYNTRA_TEST_SCHEDULER
+    execution::run_scheduler_test();
+#endif
+#ifdef ARYNTRA_TEST_PREEMPTION
+    execution::run_preemption_test();
+#endif
 #ifdef ARYNTRA_TEST_STACK_GUARD
     serial::write_line("[TEST] Deliberately triggering controlled Stack Guard Page Fault (#PF) at 0xFFFFB00000000FF8...");
     volatile uint64_t* guard_ptr = reinterpret_cast<volatile uint64_t*>(0xFFFFB00000000FF8ULL);
