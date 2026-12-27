@@ -1,5 +1,7 @@
-﻿// Aryntra OS - Thread Control Block & Lifecycle State Implementation (MS-03.3)
+// Aryntra OS - Thread Control Block & Lifecycle State Implementation (MS-03.3 / MS-04)
 #include "../include/execution/thread.hpp"
+#include "../include/arch/x86_64/context_switch.hpp"
+#include "../include/serial.hpp"
 
 namespace aryntra::execution {
 
@@ -54,13 +56,16 @@ void initialize_thread_context(ThreadControlBlock& thread, ThreadEntryPoint entr
     auto& ctx = thread.context;
     ctx = arch::x86_64::ThreadContext{};
 
-    ctx.rip = reinterpret_cast<uint64_t>(entry);
+    // Initial instruction pointer points to entry trampoline
+    ctx.rip = reinterpret_cast<uint64_t>(aryntra_thread_entry_trampoline);
+    ctx.r12 = reinterpret_cast<uint64_t>(entry);
+    ctx.r13 = reinterpret_cast<uint64_t>(arg);
     ctx.rdi = reinterpret_cast<uint64_t>(arg); // 1st argument per System V AMD64 ABI
 
     // Calculate initial stack pointer at 16-byte aligned offset from top of owned kernel stack
     if (thread.stack.is_valid()) {
         auto top_addr = reinterpret_cast<uintptr_t>(thread.stack.top);
-        // Reserve 16 bytes for initial stack frame
+        // Reserve 16 bytes for initial stack frame alignment
         ctx.rsp = static_cast<uint64_t>(top_addr - 16);
     } else {
         ctx.rsp = 0;
@@ -77,3 +82,4 @@ void initialize_thread_context(ThreadControlBlock& thread, ThreadEntryPoint entr
 }
 
 } // namespace aryntra::execution
+
